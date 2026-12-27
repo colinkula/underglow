@@ -7,6 +7,7 @@ Use the keyboard lights through Underglow.
 
   underglow light --color blue [--effect breathe] [--for 30s]
   underglow progress 60 [--color green] [--for 60s]
+  underglow keys W A S D [--color blue] [--rest white] [--for 30s]
   underglow alert [--color amber] [--for 5m]     something needs you; goes first
   underglow clear                                give the lights back
   underglow run -- <command>                     blue while it runs, then green or red
@@ -57,6 +58,7 @@ if verb == "claude" {
 }
 
 var request = LightRequest()
+var rest: String?
 var app = "command", session = "main", json = false, plain: [String] = [], child: [String] = []
 while !arguments.isEmpty {
     let word = arguments.removeFirst()
@@ -69,6 +71,7 @@ while !arguments.isEmpty {
     case "--app": app = value()
     case "--session": session = value()
     case "--color": request.color = value()
+    case "--rest": rest = value()
     case "--effect":
         let name = value()
         guard let effect = Effect(rawValue: name) else { fail("There's no effect called \(name).") }
@@ -93,6 +96,12 @@ case "progress":
     request.progress = percent
     request.color = request.color ?? "blue"
     request.seconds = request.seconds ?? 60
+    finish(put(request, app: app, session: session))
+case "keys":
+    guard !plain.isEmpty else { fail("Say which keys: underglow keys W A S D") }
+    let color = request.color ?? "blue"
+    request.keys = Dictionary(plain.map { ($0.lowercased(), color) }, uniquingKeysWith: { $1 })
+    request.color = rest
     finish(put(request, app: app, session: session))
 case "alert":
     request.alert = true

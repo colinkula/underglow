@@ -3,9 +3,16 @@ import SwiftUI
 import UnderglowCore
 
 struct SettingsView: View {
-    enum Tab: String, CaseIterable { case general = "General", mouse = "Mouse", modes = "Modes", apps = "Apps" }
+    enum Tab: String, CaseIterable { case general = "General", keyboard = "Keyboard", mouse = "Mouse", modes = "Modes", apps = "Apps" }
     @ObservedObject var model: AppModel
     @State var tab: Tab = .general
+    var learnKeys: () -> Void = {}
+
+    init(model: AppModel, tab: Tab = .general, learnKeys: @escaping () -> Void = {}) {
+        self.model = model
+        _tab = State(initialValue: tab)
+        self.learnKeys = learnKeys
+    }
 
     var body: some View {
         // Not a TabView: on macOS that draws a box whose edge runs behind the tabs.
@@ -18,6 +25,7 @@ struct SettingsView: View {
                 .padding(.bottom, 2)
             switch tab {
             case .general: GeneralSettings(model: model)
+            case .keyboard: KeyboardSettings(model: model, learnKeys: learnKeys)
             case .mouse: MouseSettings(model: model)
             case .modes: ModeSettings(model: model)
             case .apps: AppSettings(model: model)
@@ -25,6 +33,23 @@ struct SettingsView: View {
         }
         .scrollContentBackground(.hidden) // one surface, with no edge under the tabs
         .frame(width: 440, height: 560, alignment: .top)
+    }
+}
+
+private struct KeyboardSettings: View {
+    @ObservedObject var model: AppModel
+    let learnKeys: () -> Void
+    var body: some View {
+        Form {
+            LabeledContent {
+                Button(model.keyMap.places.isEmpty ? "Start…" : "Do It Again…", action: learnKeys).disabled(model.keyboard.connection != .ready)
+            } label: {
+                Text("Key positions")
+                Text(model.keyMap.places.isEmpty ? "Press each key as it lights up, so other apps can light single keys. It takes a minute or two."
+                     : "Underglow knows where \(model.keyMap.places.count) keys are.")
+            }
+        }
+        .formStyle(.grouped)
     }
 }
 
@@ -148,8 +173,9 @@ private struct MouseSettings: View {
                 .disabled(!model.steadyWheel)
             }
             Section("Side buttons") {
-                button("Back button", $model.backButton)
+                // In the order they sit on the mouse, front one first.
                 button("Forward button", $model.forwardButton)
+                button("Back button", $model.backButton)
             }
             if let steps = model.dpiSteps {
                 Section {

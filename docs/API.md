@@ -8,12 +8,14 @@ Use the command unless you need many updates a second.
 ```sh
 underglow light --app my-app --color "#FF8800" --effect breathe --for 30s
 underglow progress 60 --app my-app            # a bar across the keyboard
+underglow keys W A S D --color blue --app my-app   # single keys; --rest colors the others
 underglow alert --app my-app                  # needs attention: goes first, amber
 underglow clear --app my-app                  # give the lights back
 underglow run -- npm test                     # blue while it runs, then green or red
 underglow status --json                       # batteries, connection, whose lights are on
 ```
 
+- **Keys:** letters, digits, punctuation, and names such as esc, tab, caps, shift, space, enter, backspace, up, down, left and right. They work once Underglow has learned the keys (Settings › Keyboard); until then the request is refused.
 - **Colors:** `#RRGGBB`, or white, red, orange, amber, yellow, green, blue, purple, pink.
 - **Effects:** solid, breathe, spectrum, wave, off.
 - **Time:** `30s`, `5m`, `1h`. From half a second to an hour. If you leave it out: 30 seconds for `light`, 1 minute for `progress`, 5 minutes for `alert`.
@@ -31,7 +33,7 @@ HTTP over a Unix socket at `~/Library/Application Support/Underglow/api.sock`. T
 | `PUT /v1/lights/{app}/{session}` | set, change or renew lights |
 | `DELETE /v1/lights/{app}/{session}` | give the lights back |
 
-The `PUT` body, all optional: `color`, `effect`, `progress` (0-100, instead of an effect), `alert` (true or false), `seconds`.
+The `PUT` body, all optional: `color`, `effect`, `progress` (0-100, instead of an effect), `keys` (such as `{"w": "red"}`, with `color` for the rest), `alert` (true or false), `seconds`.
 
 ```js
 // Node: fire and forget

@@ -107,7 +107,8 @@ Each one ends with something usable, tested on the real devices.
 - [x] **3. API, command, Claude Code lights,** and a finished `docs/API.md`. Per-key lights through the API wait for the key map in 0b.
 - [x] **4. Mouse:** DPI, the DPI button's steps, sleep timer, side buttons. Checked on the mouse except the side buttons, which Colin still has to try. MacRazer is deleted.
 - [x] **5. Modes:** Everyday, Night, your own, by time or app; lights off with the display. Still to check: a real display sleep and wake.
-- [ ] **6. Keyboard:** press depth and remapping, then the rest if wanted.
+- [ ] **6a. Key positions:** exercise and `underglow keys` built; waiting for Colin to press the keys.
+- [ ] **6b. Keyboard:** press depth and remapping, then the rest if wanted.
 
 Every step finishes with: tests pass, targets above measured, a security look at anything new, and a UI check in light and dark.
 

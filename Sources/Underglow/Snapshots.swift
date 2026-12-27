@@ -15,7 +15,8 @@ enum Snapshots {
         for (theme, name) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
             try draw(PanelView(model: ready), theme, folder.appendingPathComponent("panel-\(name).png"))
             try draw(PanelView(model: trouble), theme, folder.appendingPathComponent("trouble-\(name).png"))
-            for (tab, label) in [(SettingsView.Tab.general, "general"), (.mouse, "mouse"), (.modes, "modes"), (.apps, "apps")] {
+            try draw(KeyExerciseView(model: ready), theme, folder.appendingPathComponent("exercise-\(name).png"))
+            for (tab, label) in [(SettingsView.Tab.general, "general"), (.keyboard, "keyboard"), (.mouse, "mouse"), (.modes, "modes"), (.apps, "apps")] {
                 try draw(SettingsView(model: tab == .mouse ? trouble : ready, tab: tab), theme, folder.appendingPathComponent("settings-\(label)-\(name).png"))
             }
         }

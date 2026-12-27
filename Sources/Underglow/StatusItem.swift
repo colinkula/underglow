@@ -13,6 +13,7 @@ final class StatusItemController: NSObject {
     private let log = Logger(subsystem: "local.underglow", category: "ui")
     private var watching: AnyCancellable?
     private var settings: NSWindow?
+    private var exerciseWindow: NSWindow?
 
     init(model: AppModel) {
         self.model = model
@@ -45,7 +46,7 @@ final class StatusItemController: NSObject {
         popover.performClose(nil)
         model.refreshLoginItem()
         if settings == nil {
-            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model)))
+            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model) { [weak self] in self?.showExercise() }))
             window.title = "Underglow Settings"
             window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false
@@ -54,6 +55,25 @@ final class StatusItemController: NSObject {
         }
         NSApp.activate(ignoringOtherApps: true)
         settings?.makeKeyAndOrderFront(nil)
+    }
+
+    func showExercise() {
+        if exerciseWindow == nil {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: KeyExerciseView(model: model) { [weak self] in self?.exerciseWindow?.close() }))
+            window.title = "Learn the Keys"
+            window.styleMask = [.titled, .closable]
+            window.isReleasedWhenClosed = false
+            window.center()
+            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.model.stopExercise()
+                    self?.exerciseWindow = nil
+                }
+            }
+            exerciseWindow = window
+        }
+        model.startExercise()
+        exerciseWindow?.makeKeyAndOrderFront(nil)
     }
 
     private func redraw() {

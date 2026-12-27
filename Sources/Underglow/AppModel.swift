@@ -14,6 +14,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var keyboard = DeviceState()
     @Published private(set) var mouse = DeviceState()
     @Published private(set) var look = Look()
+    @Published private(set) var keyMap = KeyMap()
+    @Published private(set) var exercise: KeyExercise?
+    @Published private(set) var exerciseNote: String?
     /// Everyday is always first.
     @Published private(set) var modes: [Mode] = []
     @Published private(set) var activeMode = Mode.everydayID
@@ -89,6 +92,7 @@ final class AppModel: ObservableObject {
         } else {
             ownsLights = false
         }
+        if let data = defaults.data(forKey: "keyMap"), let saved = try? JSONDecoder().decode(KeyMap.self, from: data) { keyMap = saved }
         darkWithDisplay = defaults.object(forKey: "darkWithDisplay") as? Bool ?? true
         if let data = defaults.data(forKey: "modes"), let saved = try? JSONDecoder().decode([Mode].self, from: data), saved.first?.isEveryday == true {
             modes = saved
@@ -203,6 +207,47 @@ final class AppModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: save)
     }
 
+    // MARK: Learning the keys
+
+    func startExercise() {
+        exercise = KeyExercise()
+        exerciseNote = nil
+        updateLights()
+    }
+
+    func stopExercise() {
+        guard exercise != nil else { return }
+        exercise = nil
+        updateLights()
+    }
+
+    func exerciseKey(_ event: NSEvent) {
+        if event.type == .keyDown, event.isARepeat { return }
+        // Shift and the like report being let go too. Only the press counts, except Caps Lock,
+        // which reports once per press.
+        if event.type == .flagsChanged, event.keyCode != 57 {
+            let flags: [UInt16: NSEvent.ModifierFlags] = [56: .shift, 60: .shift, 59: .control, 62: .control, 58: .option, 61: .option, 55: .command, 54: .command, 63: .function]
+            guard let flag = flags[event.keyCode], event.modifierFlags.contains(flag) else { return }
+        }
+        guard let name = Keys.names[event.keyCode] else { exerciseNote = "Underglow doesn't know that key. Click No Key Is Lit to skip it."; return }
+        changeExercise { exercise in
+            exerciseNote = exercise.press(name) ? nil : "You already pressed \(name) for another light. Which key is lit now?"
+        }
+    }
+    func exerciseSkip() { exerciseNote = nil; changeExercise { $0.skip() } }
+    func exerciseBack() { exerciseNote = nil; changeExercise { $0.back() } }
+
+    private func changeExercise(_ change: (inout KeyExercise) -> Void) {
+        guard var next = exercise, !next.isDone else { return }
+        change(&next)
+        if next.isDone, next.count > 0 {
+            keyMap = next.map
+            if !isPreview, let data = try? JSONEncoder().encode(keyMap) { defaults.set(data, forKey: "keyMap") }
+        }
+        exercise = next
+        updateLights()
+    }
+
     // MARK: Modes
 
     func chooseMode(_ id: String?) {
@@ -262,12 +307,15 @@ final class AppModel: ObservableObject {
         leases.expire(now: now)
         let previewing = previewUntil > now
         let top = previewing ? nil : leases.top
-        if displayAsleep {
+        if let exercise, !exercise.isDone {
+            keyboardWorker.write(exercise.picture, in: .effect)
+            keyboardWorker.write(.brightness(percent: 100), in: .brightness)
+        } else if displayAsleep {
             // Send nothing: macOS counts it as activity and could wake the display. Waking sends it all.
         } else if let top {
             keyboardWorker.write(top.commands, in: .effect)
             if ownsLights { keyboardWorker.write(look.brightnessCommand, in: .brightness) }
-        } else if ownsLights || borrower != nil {
+        } else if ownsLights || borrower != nil || exercise != nil {
             keyboardWorker.write(look.effectCommand, in: .effect)
             if ownsLights { keyboardWorker.write(look.brightnessCommand, in: .brightness) }
         }
@@ -321,7 +369,7 @@ final class AppModel: ObservableObject {
             guard Leases.isValidName(app) else { return Answer(400, ["error": "Names use letters, numbers, dots, dashes and underscores, up to 64."]) }
             guard apps[app] ?? true else { return Answer(403, ["error": "\(app) is turned off in Underglow's settings."]) }
             guard let wanted = try? JSONDecoder().decode(LightRequest.self, from: request.body) else { return Answer(400, ["error": "The body isn't valid. See docs/API.md."]) }
-            do { try leases.put(wanted, app: app, session: session, now: now) } catch let error as APIError {
+            do { try leases.put(wanted, app: app, session: session, map: keyMap, now: now) } catch let error as APIError {
                 return Answer(error.status, ["error": error.message])
             } catch { return Answer(500, ["error": "Something went wrong."]) }
             if apps[app] == nil, apps.count < 50 { apps[app] = true }
@@ -588,6 +636,8 @@ final class AppModel: ObservableObject {
         model.borrower = borrower
         model.modes = Mode.starting(with: look) + [Mode(name: "Focus", look: look, trigger: .apps(["com.apple.Terminal", "com.microsoft.VSCode"]))]
         model.chosenMode = nil
+        model.exercise = KeyExercise()
+        for _ in 0..<23 { model.exercise?.skip() }
         model.apps = ["claude-code": true]
         (model.dpi, model.sleepTime) = (1600, 300)
         var steps = [UInt8](repeating: 0, count: 80)

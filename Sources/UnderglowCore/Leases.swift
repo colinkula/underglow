@@ -7,12 +7,14 @@ public struct LightRequest: Codable, Equatable, Sendable {
     public var effect: Effect?
     /// 0-100: a bar across the keyboard, instead of an effect.
     public var progress: Int?
+    /// Single keys, by name, over `color` for the rest (off if it's left out).
+    public var keys: [String: String]?
     /// Something needs the person's attention. Goes ahead of ordinary requests.
     public var alert: Bool?
     public var seconds: Double?
 
-    public init(color: String? = nil, effect: Effect? = nil, progress: Int? = nil, alert: Bool? = nil, seconds: Double? = nil) {
-        (self.color, self.effect, self.progress, self.alert, self.seconds) = (color, effect, progress, alert, seconds)
+    public init(color: String? = nil, effect: Effect? = nil, progress: Int? = nil, keys: [String: String]? = nil, alert: Bool? = nil, seconds: Double? = nil) {
+        (self.color, self.effect, self.progress, self.keys, self.alert, self.seconds) = (color, effect, progress, keys, alert, seconds)
     }
 }
 
@@ -59,13 +61,24 @@ public struct Leases {
         (1...64).contains(name.utf8.count) && name.utf8.allSatisfy { ($0 | 0x20) >= 97 && ($0 | 0x20) <= 122 || $0 >= 48 && $0 <= 57 || [45, 46, 95].contains($0) }
     }
 
-    public mutating func put(_ request: LightRequest, app: String, session: String, now: Date = Date()) throws {
+    public mutating func put(_ request: LightRequest, app: String, session: String, map: KeyMap = KeyMap(), now: Date = Date()) throws {
         guard Self.isValidName(app), Self.isValidName(session) else { throw APIError(400, "Names use letters, numbers, dots, dashes and underscores, up to 64.") }
         let seconds = request.seconds ?? 30
         guard seconds >= 0.5, seconds <= Self.longest else { throw APIError(400, "seconds must be 0.5 to 3600.") }
         guard let color = RGB(request.color ?? "white") else { throw APIError(400, "color must be #RRGGBB or one of: \(RGB.named.keys.sorted().joined(separator: ", ")).") }
         let commands: [Command]
-        if let progress = request.progress {
+        if let keys = request.keys {
+            guard !map.places.isEmpty else { throw APIError(409, "Underglow doesn't know where the keys are yet. Open its settings, then Keyboard.") }
+            guard keys.count <= map.places.count else { throw APIError(400, "That's more keys than the keyboard has.") }
+            var lit: [Int: RGB] = [:]
+            for (name, text) in keys {
+                guard let place = map.places[name.lowercased()] else { throw APIError(400, "There's no key called \(name.prefix(20)). Keys: \(map.places.keys.sorted().joined(separator: " ")).") }
+                guard let rgb = RGB(text) else { throw APIError(400, "\(text.prefix(20)) isn't a color.") }
+                lit[place] = rgb
+            }
+            let rest = request.color == nil ? RGB(0, 0, 0) : color
+            commands = Command.picture { row, column in lit[row * Command.columns + column] ?? rest }
+        } else if let progress = request.progress {
             guard (0...100).contains(progress) else { throw APIError(400, "progress must be 0 to 100.") }
             commands = Command.progress(progress, color: color)
         } else {

@@ -394,6 +394,33 @@ final class Box<T>: @unchecked Sendable { var value: T; init(_ value: T) { self.
     }
 }
 
+@Suite struct KeyTests {
+    @Test func exercise() {
+        var e = KeyExercise()
+        e.skip()
+        let presses = [e.press("esc"), e.press("esc"), e.press("1")]
+        #expect(presses == [true, false, true])
+        e.back()
+        let again = e.press("2")
+        #expect(again)
+        #expect(e.map.places == ["esc": 1, "2": 2])
+        for _ in 0..<200 { e.skip() }
+        let late = e.press("q")
+        #expect(e.isDone && e.count == 2 && !late)
+    }
+    @Test func singleKeys() throws {
+        var l = Leases()
+        let map = KeyMap(["w": 17, "a": 33, "broken": 999])
+        #expect(map.places.count == 2)
+        try l.put(LightRequest(keys: ["W": "#FFFFFF"]), app: "a", session: "s", map: map)
+        let row = try #require(l.top).commands[1].arguments
+        #expect(Array(row[5..<11]) == [0, 0, 0, 255, 255, 255])
+        #expect(throws: APIError.self) { try l.put(LightRequest(keys: ["nope": "red"]), app: "a", session: "s", map: map) }
+        #expect(throws: APIError.self) { try l.put(LightRequest(keys: ["w": "red"]), app: "a", session: "s") }
+    }
+    @Test func namesAreUnique() { #expect(Set(Keys.names.values).count == Keys.names.count) }
+}
+
 /// Throws broken and random input at everything another program can reach. Passing means no crash
 /// and nothing stored that breaks the limits.
 @Suite struct Fuzz {
