@@ -113,11 +113,16 @@ private struct KeyboardPicture: View {
         [("control", 1.25), ("command", 1.25), ("option", 1.25), ("space", 6.25), ("right-option", 1), ("fn", 1), ("right-control", 1), ("left", 1), ("down", 1), ("right", 1)],
     ]
 
+    /// What's printed on the key. The long form also says what the key does on a Mac.
     static func label(_ name: String, long: Bool = false) -> String {
-        let short = ["backspace": "⌫", "tab": "⇥", "caps": "⇪", "enter": "↩", "shift": "⇧", "right-shift": "⇧", "control": "⌃", "right-control": "⌃", "option": "⌥", "right-option": "⌥",
-                     "command": "⌘", "space": "", "delete": "⌦", "page-up": "⇞", "page-down": "⇟", "up": "↑", "down": "↓", "left": "←", "right": "→"]
-        if long { return name.count == 1 ? name.uppercased() : name == "caps" ? "Caps Lock" : name.replacingOccurrences(of: "-", with: " ").capitalized }
-        return short[name] ?? (name.count == 1 ? name.uppercased() : name)
+        if long {
+            let names = ["esc": "Esc", "caps": "Caps Lock", "control": "Left Ctrl", "right-control": "Right Ctrl", "command": "Windows (Command)", "option": "Left Alt (Option)",
+                         "right-option": "Right Alt (Option)", "shift": "Left Shift", "page-up": "Page Up", "page-down": "Page Down", "up": "Up Arrow", "down": "Down Arrow", "left": "Left Arrow", "right": "Right Arrow"]
+            return names[name] ?? (name.count == 1 ? name.uppercased() : name.replacingOccurrences(of: "-", with: " ").capitalized)
+        }
+        let printed = ["backspace": "←", "right-shift": "shift", "control": "ctrl", "right-control": "ctrl", "option": "alt", "right-option": "alt",
+                       "space": "", "delete": "del", "page-up": "pgup", "page-down": "pgdn", "up": "↑", "down": "↓", "left": "←", "right": "→"]
+        return printed[name] ?? (name.count == 1 ? name.uppercased() : name)
     }
 
     var body: some View {
@@ -146,7 +151,10 @@ private struct KeyboardPicture: View {
             Button { if selected { selection.remove(name) } else { selection.insert(name) } } label: {
                 RoundedRectangle(cornerRadius: 4).fill(.quaternary.opacity(0.6))
                     .overlay(RoundedRectangle(cornerRadius: 4).fill((change > 0 ? Color.orange : .teal).opacity(change == 0 || !adjustable ? 0 : 0.2 + 0.5 * min(abs(change), 1))))
-                    .overlay(Text(Self.label(name)).font(.system(size: 9)).lineLimit(1).minimumScaleFactor(0.7))
+                    .overlay {
+                        if name == "command" { Image(systemName: "square.grid.2x2.fill").font(.system(size: 9)) } // the Windows logo
+                        else { Text(Self.label(name)).font(.system(size: 9)).lineLimit(1).minimumScaleFactor(0.6) }
+                    }
                     .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.accentColor, lineWidth: selected ? 2 : 0))
                     .contentShape(Rectangle())
             }
