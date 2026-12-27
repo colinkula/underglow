@@ -84,6 +84,12 @@ public struct Command: Equatable, Sendable {
         }
     }
 
+    // Key depth. Profile 0 is the temporary copy the keyboard is using; the saved profiles are 1 to 5.
+    public static func readKey(_ id: UInt8) -> Command { Command(0x02, 0x92, size: 80, [temporary, id, 0]) }
+    public static func setKey(_ key: KeySetting) -> Command {
+        Command(0x02, 0x12, size: 80, [temporary, key.id, 0, key.press, key.release] + key.action)
+    }
+
     // Mouse
     public static let dpi = Command(0x04, 0x85, size: 7, [temporary])
     public static let dpiSteps = Command(0x04, 0x86, size: 0x26, [saved])

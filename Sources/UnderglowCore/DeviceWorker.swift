@@ -74,6 +74,7 @@ public final class DeviceWorker: @unchecked Sendable {
     private let lock = NSLock()
     private var pending = PendingWrites()
     private var requestedAt: [Slot: DispatchTime] = [:]
+    private var depthTicket = 0
 
     // Queue only
     private var link: DeviceLink?
@@ -121,6 +122,32 @@ public final class DeviceWorker: @unchecked Sendable {
         queue.async {
             let reply = self.connect() ? self.send(command) : nil
             DispatchQueue.main.async { completion(reply?.status == .ok ? reply?.arguments : nil) }
+        }
+    }
+
+    /// Makes the keys match `depths` (by key number), changing only the ones that differ. Lights go
+    /// first between keys, so they stay quick. `completion` gets how many changed and how many
+    /// wouldn't, or nil if the keyboard didn't answer. A newer call replaces one still running.
+    public func setDepths(_ depths: [UInt8: UInt8], completion: @escaping ((changed: Int, refused: Int)?) -> Void) {
+        let ticket = lock.withLock { depthTicket += 1; return depthTicket }
+        queue.async {
+            var changed = 0, refused = 0
+            for (id, depth) in depths.sorted(by: { $0.key < $1.key }) {
+                if self.lock.withLock({ self.depthTicket != ticket }) { return }
+                if !self.lock.withLock({ self.pending.isEmpty }) { self.drainWrites() }
+                guard self.connect(), let reply = self.send(.readKey(id)) else {
+                    self.publish()
+                    return DispatchQueue.main.async { completion(nil) }
+                }
+                guard reply.status == .ok, let now = KeySetting(reply: reply.arguments, id: id) else { refused += 1; continue }
+                let wanted = now.pressing(depth)
+                if now == wanted { continue }
+                let took = self.send(.setKey(wanted))?.status == .ok
+                    && self.send(.readKey(id)).flatMap({ KeySetting(reply: $0.arguments, id: id) }) == wanted
+                if took { changed += 1 } else { refused += 1 }
+            }
+            self.publish()
+            DispatchQueue.main.async { completion((changed, refused)) }
         }
     }
 

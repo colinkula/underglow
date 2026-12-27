@@ -15,6 +15,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var mouse = DeviceState()
     @Published private(set) var look = Look()
     @Published private(set) var keyMap = KeyMap.reclusaMini65
+    @Published private(set) var depths = KeyDepths()
+    @Published private(set) var depthNote: String?
     @Published private(set) var exercise: KeyExercise?
     @Published private(set) var exerciseNote: String?
     /// Everyday is always first.
@@ -46,6 +48,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var dpi: Int?
     @Published private(set) var dpiSteps: DPISteps?
     @Published private(set) var sleepTime: Int?
+    /// The keyboard didn't answer the last time. Matters most after a reset, when nothing else would try again.
+    private var depthsWaiting = false
     private var pendingDPI: DispatchWorkItem?
 
     /// Programs that have used the lights, and whether they still may.
@@ -93,6 +97,7 @@ final class AppModel: ObservableObject {
             ownsLights = false
         }
         if let data = defaults.data(forKey: "keyMap"), let saved = try? JSONDecoder().decode(KeyMap.self, from: data) { keyMap = saved }
+        if let data = defaults.data(forKey: "depths"), let saved = try? JSONDecoder().decode(KeyDepths.self, from: data) { depths = saved }
         darkWithDisplay = defaults.object(forKey: "darkWithDisplay") as? Bool ?? true
         if let data = defaults.data(forKey: "modes"), let saved = try? JSONDecoder().decode([Mode].self, from: data), saved.first?.isEveryday == true {
             modes = saved
@@ -205,6 +210,41 @@ final class AppModel: ObservableObject {
         }
         pendingSave = save
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: save)
+    }
+
+    // MARK: Press depth
+
+    func setDepth(_ depth: UInt8, for selection: Set<String>) {
+        var next = depths
+        next.set(depth, for: selection)
+        changeDepths(next)
+    }
+    func resetDepths() { changeDepths(KeyDepths()) }
+
+    private func changeDepths(_ next: KeyDepths) {
+        guard next != depths else { return }
+        depths = next
+        if !isPreview, let data = try? JSONEncoder().encode(next) { defaults.set(data, forKey: "depths") }
+        sendDepths()
+    }
+
+    private func sendDepths() {
+        guard !isPreview else { return }
+        let start = Date()
+        keyboardWorker.setDepths(depths.byID) { [weak self] result in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let note: String?
+                switch result {
+                case nil: note = "The keyboard is asleep. Your keys will update soon after you use it."
+                case let r? where r.refused > 0: note = "\(r.refused) \(r.refused == 1 ? "key" : "keys") couldn't be changed."
+                default: note = nil
+                }
+                self.depthsWaiting = result == nil
+                if self.depthNote != note { self.depthNote = note }
+                if let r = result { self.log.notice("depths changed=\(r.changed) refused=\(r.refused) \(Date().timeIntervalSince(start) * 1000, format: .fixed(precision: 0)) ms") }
+            }
+        }
     }
 
     // MARK: Learning the keys
@@ -431,6 +471,8 @@ final class AppModel: ObservableObject {
     func refreshBatteries() {
         lastBatteryRead = Date()
         keyboardWorker.refreshBattery()
+        // The keyboard forgets these when it restarts, and nothing says when that happens.
+        if !depths.isStandard || depthsWaiting { sendDepths() }
         mouseWorker.refreshBattery()
     }
 
@@ -447,6 +489,7 @@ final class AppModel: ObservableObject {
         lastBatteryRead = Date()
         keyboardWorker.reconnect()
         updateLights()
+        if !depths.isStandard || depthsWaiting { sendDepths() }
         mouseWorker.reconnect()
     }
 
@@ -636,6 +679,7 @@ final class AppModel: ObservableObject {
         model.borrower = borrower
         model.modes = Mode.starting(with: look) + [Mode(name: "Focus", look: look, trigger: .apps(["com.apple.Terminal", "com.microsoft.VSCode"]))]
         model.chosenMode = nil
+        model.depths.set(120, for: ["caps", "a"])
         model.exercise = KeyExercise()
         for _ in 0..<23 { model.exercise?.skip() }
         model.apps = ["claude-code": true]

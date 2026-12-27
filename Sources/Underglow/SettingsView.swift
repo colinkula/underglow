@@ -39,17 +39,124 @@ struct SettingsView: View {
 private struct KeyboardSettings: View {
     @ObservedObject var model: AppModel
     let learnKeys: () -> Void
+    @State private var selection: Set<String> = []
+    /// The slider's place while it's being dragged. The keys change when it's let go.
+    @State private var dragging: Double?
+    @State private var sample = ""
+
     var body: some View {
         Form {
-            LabeledContent {
-                Button(model.keyMap.places.isEmpty ? "Start…" : "Do It Again…", action: learnKeys).disabled(model.keyboard.connection != .ready)
-            } label: {
-                Text("Key positions")
-                Text(model.keyMap.places.isEmpty ? "Press each key as it lights up, so other apps can light single keys. It takes a minute or two."
-                     : "Underglow knows where \(model.keyMap.places.count) keys are.")
+            Section {
+                KeyboardPicture(depths: model.depths, selection: $selection)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Key press")
+                        Spacer()
+                        Text(target).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Slider(value: Binding(get: { dragging ?? shown }, set: { dragging = $0 }), in: Double(PressDepth.lightest)...Double(PressDepth.firmest)) {
+                        EmptyView()
+                    } minimumValueLabel: { Text("Light touch").font(.caption) } maximumValueLabel: { Text("Firm press").font(.caption) } onEditingChanged: { editing in
+                        if !editing, let value = dragging {
+                            model.setDepth(UInt8(value.rounded()), for: selection)
+                            dragging = nil
+                        }
+                    }
+                    .labelsHidden()
+                    .accessibilityLabel("Key press for \(target)")
+                    if let note = model.depthNote { Text(note).font(.caption).foregroundStyle(.secondary) }
+                }
+                TextField("Try it", text: $sample, prompt: Text("Type here"))
+                HStack {
+                    Button("Select None") { selection = [] }.disabled(selection.isEmpty)
+                    Spacer()
+                    Button("Reset All Keys") { selection = []; model.resetDepths() }.disabled(model.depths.isStandard)
+                }
+                .controlSize(.small)
+            } footer: {
+                Text("Click keys to change only those. With none selected, the slider changes the whole keyboard.")
+                    .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .disabled(model.keyboard.connection == .missing)
+            Section {
+                LabeledContent {
+                    Button("Learn Again…", action: learnKeys).disabled(model.keyboard.connection != .ready)
+                } label: {
+                    Text("Key positions")
+                    Text("Only needed if apps light the wrong keys.")
+                }
             }
         }
         .formStyle(.grouped)
+    }
+
+    private var shown: Double { Double(selection.first.map(model.depths.depth) ?? model.depths.all) }
+    private var target: String {
+        switch selection.count {
+        case 0: return "All keys"
+        case 1: return KeyboardPicture.label(selection.first!, long: true)
+        default: return "\(selection.count) keys"
+        }
+    }
+}
+
+/// The Reclusa Mini 65% as it sits on the desk. Changed keys are tinted: stronger is firmer.
+private struct KeyboardPicture: View {
+    let depths: KeyDepths
+    @Binding var selection: Set<String>
+
+    private static let rows: [[(String, Double)]] = [
+        [("esc", 1)] + "1234567890-=".map { (String($0), 1) } + [("backspace", 2), ("", 1)],
+        [("tab", 1.5)] + "qwertyuiop[]".map { (String($0), 1) } + [("\\", 1.5), ("delete", 1)],
+        [("caps", 1.75)] + "asdfghjkl;'".map { (String($0), 1) } + [("enter", 2.25), ("page-up", 1)],
+        [("shift", 2.25)] + "zxcvbnm,./".map { (String($0), 1) } + [("right-shift", 1.75), ("up", 1), ("page-down", 1)],
+        [("control", 1.25), ("command", 1.25), ("option", 1.25), ("space", 6.25), ("right-option", 1), ("fn", 1), ("right-control", 1), ("left", 1), ("down", 1), ("right", 1)],
+    ]
+
+    static func label(_ name: String, long: Bool = false) -> String {
+        let short = ["backspace": "⌫", "tab": "⇥", "caps": "⇪", "enter": "↩", "shift": "⇧", "right-shift": "⇧", "control": "⌃", "right-control": "⌃", "option": "⌥", "right-option": "⌥",
+                     "command": "⌘", "space": "", "delete": "⌦", "page-up": "⇞", "page-down": "⇟", "up": "↑", "down": "↓", "left": "←", "right": "→"]
+        if long { return name.count == 1 ? name.uppercased() : name == "caps" ? "Caps Lock" : name.replacingOccurrences(of: "-", with: " ").capitalized }
+        return short[name] ?? (name.count == 1 ? name.uppercased() : name)
+    }
+
+    var body: some View {
+        GeometryReader { area in
+            let unit = area.size.width / 16
+            VStack(spacing: 0) {
+                ForEach(Self.rows.indices, id: \.self) { r in
+                    HStack(spacing: 0) {
+                        ForEach(Self.rows[r].indices, id: \.self) { i in
+                            let (name, width) = Self.rows[r][i]
+                            key(name).padding(1.5).frame(width: unit * width, height: unit * 1.1)
+                        }
+                    }
+                }
+            }
+        }
+        .aspectRatio(16 / 5.5, contentMode: .fit)
+    }
+
+    @ViewBuilder private func key(_ name: String) -> some View {
+        if name.isEmpty {
+            Circle().strokeBorder(.quaternary).accessibilityHidden(true) // the dial
+        } else {
+            let adjustable = PressDepth.ids[name] != nil, selected = selection.contains(name)
+            let change = (Double(depths.depth(of: name)) - Double(PressDepth.standard)) / Double(PressDepth.firmest - PressDepth.standard)
+            Button { if selected { selection.remove(name) } else { selection.insert(name) } } label: {
+                RoundedRectangle(cornerRadius: 4).fill(.quaternary.opacity(0.6))
+                    .overlay(RoundedRectangle(cornerRadius: 4).fill((change > 0 ? Color.orange : .teal).opacity(change == 0 || !adjustable ? 0 : 0.2 + 0.5 * min(abs(change), 1))))
+                    .overlay(Text(Self.label(name)).font(.system(size: 9)).lineLimit(1).minimumScaleFactor(0.7))
+                    .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.accentColor, lineWidth: selected ? 2 : 0))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .disabled(!adjustable)
+            .opacity(adjustable ? 1 : 0.4)
+            .accessibilityLabel(Self.label(name, long: true))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+        }
     }
 }
 
@@ -193,7 +300,7 @@ private struct MouseSettings: View {
                     Text("DPI button")
                 } footer: {
                     Text("The button on the mouse steps through these. They're saved on the mouse.").font(.caption).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .disabled(model.mouse.connection != .ready)
             }
@@ -227,7 +334,7 @@ private struct AppSettings: View {
                 Text(model.apps.isEmpty ? "None yet. An app appears here the first time it uses the lights."
                      : "They can only change the lights and see battery levels. They don't get any of Underglow's permissions.")
                     .font(.caption).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .formStyle(.grouped)

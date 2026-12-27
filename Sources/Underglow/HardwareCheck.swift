@@ -48,8 +48,26 @@ enum HardwareCheck {
         }
         report("wave speeds, slow to fast", times)
 
+        // Make two keys firmer, then put every key back to what the app has chosen.
+        var chosen = KeyDepths()
+        if let data = UserDefaults(suiteName: "local.underglow")?.data(forKey: "depths"), let saved = try? JSONDecoder().decode(KeyDepths.self, from: data) { chosen = saved }
+        var firmer = chosen
+        firmer.set(chosen.depth(of: "caps") == 150 ? 140 : 150, for: ["caps"])
+        firmer.set(chosen.depth(of: "right-control") == 150 ? 140 : 150, for: ["right-control"])
+        func depths(_ d: KeyDepths) -> (changed: Int, refused: Int)? {
+            var out: (changed: Int, refused: Int)?
+            let start = Date()
+            worker.setDepths(d.byID) { out = $0 }
+            wait()
+            print("key depths: \(out.map { "\($0.changed) changed, \($0.refused) refused" } ?? "no answer"), \(Int(Date().timeIntervalSince(start) * 1000)) ms for all \(d.byID.count) keys")
+            return out
+        }
+        _ = depths(chosen)
+        let made = depths(firmer), back = depths(chosen)
+        if made?.changed != 2 || back?.changed != 2 || made?.refused != 0 { print("FAIL key depths"); failures += 1 }
+
         // Put back what the app was showing, or else the keyboard's own saved lighting.
-        if let data = UserDefaults.standard.data(forKey: "look"), let look = try? JSONDecoder().decode(Look.self, from: data) {
+        if let data = UserDefaults(suiteName: "local.underglow")?.data(forKey: "look"), let look = try? JSONDecoder().decode(Look.self, from: data) {
             worker.write(look.effectCommand, in: .effect)
             worker.write(look.brightnessCommand, in: .brightness)
         } else {

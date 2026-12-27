@@ -421,6 +421,65 @@ final class Box<T>: @unchecked Sendable { var value: T; init(_ value: T) { self.
     @Test func namesAreUnique() { #expect(Set(Keys.names.values).count == Keys.names.count) }
 }
 
+/// A keyboard that remembers its keys, with one that refuses changes.
+final class FakeKeyboard: DeviceLink {
+    var keys: [UInt8: [UInt8]] = [:]
+    var stubborn: UInt8 = 0
+    var writes: [[UInt8]] = []
+    init() { for id in PressDepth.ids.values { keys[id] = [0, id, 0, 76, 70, 2, 2, 0, id] } }
+    func exchange(_ request: [UInt8]) -> Reply? {
+        var out = request
+        out[0] = 2
+        if request[6] == 2, request[7] == 0x92 { out.replaceSubrange(8..<17, with: keys[request[9]]!) }
+        if request[6] == 2, request[7] == 0x12 {
+            writes.append(request)
+            if request[9] != stubborn { keys[request[9]] = Array(request[8..<17]) }
+        }
+        out[88] = Wire.checksum(out)
+        return Reply(bytes: out)
+    }
+    func close() {}
+}
+
+@Suite struct Depths {
+    @Test func onlyDifferentKeysAreWritten() async {
+        let board = FakeKeyboard(), w = DeviceWorker(label: "test", transactionIDs: [0x80]) { .links([board]) }
+        var d = KeyDepths()
+        d.set(120, for: ["caps", "w"])
+        let first = await withCheckedContinuation { c in w.setDepths(d.byID) { c.resume(returning: $0?.changed) } }
+        #expect(first == 2)
+        #expect(board.keys[30] == [0, 30, 0, 120, 114, 2, 2, 0, 30]) // deeper, and it still types the same thing
+        #expect(board.writes.allSatisfy { $0[8] == 0 })               // never a saved profile
+        let again = await withCheckedContinuation { c in w.setDepths(d.byID) { c.resume(returning: $0?.changed) } }
+        #expect(again == 0)
+        let reset = await withCheckedContinuation { c in w.setDepths(KeyDepths().byID) { c.resume(returning: $0?.changed) } }
+        #expect(reset == 2 && board.keys[30]?[3] == 76)
+    }
+    @Test func refusalsAreCounted() async {
+        let board = FakeKeyboard(), w = DeviceWorker(label: "test", transactionIDs: [0x80]) { .links([board]) }
+        board.stubborn = 30
+        var d = KeyDepths()
+        d.set(100, for: [])
+        let refused = await withCheckedContinuation { c in w.setDepths(d.byID) { c.resume(returning: $0?.refused) } }
+        #expect(refused == 1)
+    }
+    @Test func choosing() {
+        var d = KeyDepths()
+        d.set(255, for: ["a"])
+        #expect(d.depth(of: "a") == PressDepth.firmest && d.depth(of: "b") == 76)
+        d.set(76, for: ["a"])
+        #expect(d.isStandard)
+        d.set(0, for: ["fn"])
+        #expect(d.isStandard)
+        d.set(50, for: [])
+        #expect(d.byID.values.allSatisfy { $0 == 50 })
+    }
+    @Test func everyKeyIsDifferent() {
+        #expect(Set(PressDepth.ids.values).count == PressDepth.ids.count)
+        #expect(Set(PressDepth.ids.keys).union(["fn"]) == Set(KeyMap.reclusaMini65.places.keys))
+    }
+}
+
 /// Throws broken and random input at everything another program can reach. Passing means no crash
 /// and nothing stored that breaks the limits.
 @Suite struct Fuzz {

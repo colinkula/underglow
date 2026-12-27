@@ -2,7 +2,7 @@
 
 A small, Mac-style menu bar app for a Razer Reclusa Mini 65% keyboard and DeathAdder V3 HyperSpeed mouse. It also lets Colin's other projects use the keyboard lights through a simple local API.
 
-**Status:** steps 1 to 5 built and in use, 2026-12-27; MacRazer is gone. Next: step 6, the keyboard.
+**Status:** steps 1 to 5 and key press depth built and in use, 2026-12-27. Next: key remapping.
 
 ## What matters most
 1. **Smooth:** reacts right away, never stutters, recovers by itself after sleep or a replug.
@@ -108,7 +108,8 @@ Each one ends with something usable, tested on the real devices.
 - [x] **4. Mouse:** DPI, the DPI button's steps, sleep timer, side buttons. Checked on the mouse except the side buttons, which Colin still has to try. MacRazer is deleted.
 - [x] **5. Modes:** Everyday, Night, your own, by time or app; lights off with the display. Still to check: a real display sleep and wake.
 - [x] **6a. Key positions:** all 67 keys mapped with Colin and built in as the default; `underglow keys` works.
-- [ ] **6b. Keyboard:** press depth and remapping, then the rest if wanted.
+- [x] **6b. Press depth:** a light-to-firm slider for the whole keyboard or chosen keys, with a picture and a reset. Temporary memory only; Underglow sends it again after the keyboard restarts. Checked on the keyboard.
+- [ ] **6c. Rest of the keyboard:** press depth and remapping, then the rest if wanted.
 
 Every step finishes with: tests pass, targets above measured, a security look at anything new, and a UI check in light and dark.
 
