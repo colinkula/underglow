@@ -2,7 +2,7 @@
 
 A small, Mac-style menu bar app for a Razer Reclusa Mini 65% keyboard and DeathAdder V3 HyperSpeed mouse. It also lets Colin's other projects use the keyboard lights through a simple local API.
 
-**Status:** steps 1 to 3 built and in use, 2026-12-27. Next: step 4, mouse settings.
+**Status:** steps 1 to 4 built and in use, 2026-12-27. Next: delete MacRazer with Colin's OK, then step 5, modes.
 
 ## What matters most
 1. **Smooth:** reacts right away, never stutters, recovers by itself after sleep or a replug.
@@ -75,6 +75,20 @@ Through the app itself: slider drag, 240 writes, 6.6 ms median, 9.0 ms for 95%, 
 | The scroll feature seeing too much | It receives scroll events and chosen mouse buttons only, never the keyboard; nothing is logged; on any fault, scrolling goes back to normal |
 | Damaging the keyboard | Allowlist of commands; temporary memory first; saved profiles need Colin's OK; no firmware |
 
+### Can a program using the API get Underglow's permissions?
+Checked 2026-12-27: no way found. The API only accepts lights and status requests, and macOS ties permissions to Underglow's signature.
+
+| Tried | Result |
+| --- | --- |
+| Loading code into Underglow | blocked by macOS |
+| A copy with the same name, signed differently | doesn't match the permission's identity |
+| Attaching a debugger | refused |
+| Reading the signing key's password silently | refused |
+| 20,000 broken requests (now a test) | no crash; nothing outside the limits accepted |
+| The `underglow` command | a separate program without the permissions |
+
+Keep it that way: side buttons choose from a fixed list, with no "run a command" or "type text" option, and the API must never set them.
+
 ## Steps
 Each one ends with something usable, tested on the real devices.
 
@@ -83,7 +97,7 @@ Each one ends with something usable, tested on the real devices.
 - [x] **1. Core app:** stable signing so permissions survive rebuilds, device workers, batteries, brightness, color, panel, open at login. Detects MacRazer and offers to quit it (two apps can read each other's replies). *Still to check: panel opening time, sleep/wake and replug, login item, low battery alert.*
 - [x] **2. Scrolling:** direction and steady scrolling, mouse only. It changes any ordinary mouse wheel, not just this mouse.
 - [x] **3. API, command, Claude Code lights,** and a finished `docs/API.md`. Per-key lights through the API wait for the key map in 0b.
-- [ ] **4. Mouse:** DPI, presets, sleep timer, side buttons. Then delete MacRazer (already closed and not opening at login).
+- [x] **4. Mouse:** DPI, the DPI button's steps, sleep timer, side buttons. Checked on the mouse except the side buttons, which Colin still has to try. Then delete MacRazer (already closed and not opening at login).
 - [ ] **5. Modes:** Everyday, Night, your own; lights off with the display.
 - [ ] **6. Keyboard:** press depth and remapping, then the rest if wanted.
 
@@ -92,7 +106,7 @@ Every step finishes with: tests pass, targets above measured, a security look at
 ## Known and unknown
 - **Known:** battery, charging, brightness, effect, sleep timer, polling rate, active profile and per-key press depth can be read; colors and per-key frames can be written.
 - **Unknown:** press depth writes and scale (raw 76 is 1.2 mm on a Huntsman V3 Pro, but Razer quotes a 2.0 mm default here); behaviour over cable or Bluetooth; how well steady scrolling works in every app.
-- **Mouse:** no lights; 1,000 Hz maximum on its included dongle.
+- **Mouse:** speed, button steps and sleep time are saved on the mouse, as Razer's software does; no lights; 1,000 Hz maximum on its included dongle.
 
 ## Scroll direction
 The usual mouse behaviour, and the default for step 2: roll the wheel toward you and you move down the page. One switch flips it.

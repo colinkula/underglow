@@ -53,7 +53,8 @@ public struct Command: Equatable, Sendable {
         return out
     }
 
-    // Lighting storage: 0 is temporary memory. 1 is saved on the keyboard and is only ever read.
+    // Storage: 0 is temporary memory, 1 is saved on the device. The keyboard's saved memory is only
+    // ever read. The mouse keeps its own speed settings, as it does with Razer's software.
     private static let temporary: UInt8 = 0
     private static let saved: UInt8 = 1
     private static let backlight: UInt8 = 5
@@ -81,6 +82,30 @@ public struct Command: Equatable, Sendable {
         case .wave: return Command(0x0F, 0x02, size: 6, head + [4, 1, WaveSpeed.byte(speed), 0])
         case .off: return Command(0x0F, 0x02, size: 6, head + [0, 0, 0, 0])
         }
+    }
+
+    // Mouse
+    public static let dpi = Command(0x04, 0x85, size: 7, [temporary])
+    public static let dpiSteps = Command(0x04, 0x86, size: 0x26, [saved])
+    public static let sleepTime = Command(0x07, 0x83, size: 2)
+
+    /// `keep` saves it on the mouse. Without it the change is temporary, for while a slider moves.
+    public static func setDPI(_ value: Int, keep: Bool) -> Command {
+        let v = min(max(value, DPISteps.range.lowerBound), DPISteps.range.upperBound), high = UInt8(v >> 8), low = UInt8(v & 0xFF)
+        return Command(0x04, 0x05, size: 7, [keep ? saved : temporary, high, low, high, low, 0, 0])
+    }
+
+    public static func setDPISteps(_ steps: DPISteps) -> Command {
+        let each = zip(steps.numbers, steps.values).prefix(DPISteps.most).flatMap { number, value -> [UInt8] in
+            let v = min(max(value, DPISteps.range.lowerBound), DPISteps.range.upperBound), high = UInt8(v >> 8), low = UInt8(v & 0xFF)
+            return [number, high, low, high, low, 0, 0]
+        }
+        return Command(0x04, 0x06, size: 0x26, [saved, steps.active, UInt8(each.count / 7)] + each)
+    }
+
+    public static func setSleepTime(seconds: Int) -> Command {
+        let s = min(max(seconds, 60), 900)
+        return Command(0x07, 0x03, size: 2, [UInt8(s >> 8), UInt8(s & 0xFF)])
     }
 
     public static let rows = 5, columns = 16

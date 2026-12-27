@@ -15,12 +15,16 @@ cp "$(swift build -c release --show-bin-path)/Underglow" "$APP/Contents/MacOS/"
 cp "$(swift build -c release --show-bin-path)/UnderglowCLI" "$APP/Contents/Helpers/underglow"
 cp Packaging/Info.plist "$APP/Contents/"
 echo "macOS will ask to use \"Underglow signing\". Enter your Mac password and click Allow (not Always Allow)."
-trap 'security lock-keychain "$DIR/signing.keychain-db"' EXIT
+# Work on a fresh copy each time. macOS can get stuck refusing the right password for a keychain
+# after someone cancels its prompt, and a copy isn't affected.
+KEYS="$(mktemp -d)/signing.keychain-db"
+trap 'security delete-keychain "$KEYS" 2>/dev/null; rm -rf "$(dirname "$KEYS")"' EXIT
 PASS="$(security find-generic-password -a underglow -s "Underglow signing" -w)"
-security unlock-keychain -p "$PASS" "$DIR/signing.keychain-db"
+cp "$DIR/signing.keychain-db" "$KEYS"
+security unlock-keychain -p "$PASS" "$KEYS" || { echo "The signing key wouldn't unlock. Nothing was installed."; exit 1; }
 unset PASS
-HASH="$(security find-certificate -c 'Underglow Local Signing' -Z "$DIR/signing.keychain-db" | awk '/SHA-1/{print $NF}')"
-sign() { codesign --force --options runtime --timestamp=none --keychain "$DIR/signing.keychain-db" --sign "$HASH" "$@"; }
+HASH="$(security find-certificate -c 'Underglow Local Signing' -Z "$KEYS" | awk '/SHA-1/{print $NF}')"
+sign() { codesign --force --options runtime --timestamp=none --keychain "$KEYS" --sign "$HASH" "$@"; }
 sign --identifier local.underglow.command "$APP/Contents/Helpers/underglow"
 sign "$APP"
 codesign --verify --strict "$APP"

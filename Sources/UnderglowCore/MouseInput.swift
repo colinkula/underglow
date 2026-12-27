@@ -42,38 +42,70 @@ public struct ScrollRule: Equatable, Sendable {
     }
 }
 
-/// Applies a rule to every wheel event. Listens for scrolling only: it can't see keys or clicks.
-/// Runs on its own thread, so nothing else in the app can hold scrolling up.
-public final class ScrollTap: @unchecked Sendable {
-    private let lock = NSLock()
-    private var rule = ScrollRule()
-    private var tap: CFMachPort?
-    private var runLoop: CFRunLoop?
+/// Changes wheel scrolling and side buttons. macOS sends it only the events it asks for: scrolling,
+/// plus extra mouse buttons while one has an action. Never the keyboard, never ordinary clicks.
+/// Runs on its own thread, so nothing else in the app can hold the mouse up.
+public final class MouseTap: @unchecked Sendable {
+    public struct Rules: Equatable, Sendable {
+        public var scroll: ScrollRule
+        /// Button numbers to take over: 3 is Back, 4 is Forward.
+        public var buttons: Set<Int64>
+        public init(scroll: ScrollRule = ScrollRule(), buttons: Set<Int64> = []) { (self.scroll, self.buttons) = (scroll, buttons) }
+        public var doesNothing: Bool { scroll.doesNothing && buttons.isEmpty }
 
-    public init() {}
+        var events: CGEventMask {
+            var mask: CGEventMask = 0
+            if !scroll.doesNothing { mask |= 1 << CGEventType.scrollWheel.rawValue }
+            if !buttons.isEmpty { mask |= 1 << CGEventType.otherMouseDown.rawValue | 1 << CGEventType.otherMouseUp.rawValue }
+            return mask
+        }
+    }
+
+    private let lock = NSLock()
+    private var rules = Rules()
+    private var tap: CFMachPort?
+    private var events: CGEventMask = 0
+    private var runLoop: CFRunLoop?
+    private let onButton: @Sendable (Int64) -> Void
+
+    /// `onButton` runs on the tap's thread and must return at once.
+    public init(onButton: @escaping @Sendable (Int64) -> Void) { self.onButton = onButton }
 
     /// Starts, updates or stops as needed. Returns false if macOS won't allow it.
     @discardableResult
-    public func set(_ rule: ScrollRule) -> Bool {
-        lock.withLock { self.rule = rule }
-        if rule.doesNothing { stop(); return true }
-        return tap != nil || start()
+    public func set(_ rules: Rules) -> Bool {
+        lock.withLock { self.rules = rules }
+        if rules.events != events { stop() }
+        return rules.doesNothing || tap != nil || start(rules.events)
     }
 
-    private func start() -> Bool {
+    /// Returns true if the event should go no further.
+    func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
+        let rules = lock.withLock { self.rules }
+        switch type {
+        case .scrollWheel:
+            rules.scroll.apply(to: event)
+        case .otherMouseDown, .otherMouseUp:
+            let button = event.getIntegerValueField(.mouseEventButtonNumber)
+            guard rules.buttons.contains(button) else { return false }
+            if type == .otherMouseDown { onButton(button) }
+            return true
+        case .tapDisabledByTimeout, .tapDisabledByUserInput:
+            if let tap = lock.withLock({ self.tap }) { CGEvent.tapEnable(tap: tap, enable: true) }
+        default: break
+        }
+        return false
+    }
+
+    private func start(_ events: CGEventMask) -> Bool {
         let callback: CGEventTapCallBack = { _, type, event, context in
-            let me = Unmanaged<ScrollTap>.fromOpaque(context!).takeUnretainedValue()
-            if type == .scrollWheel {
-                me.lock.withLock { me.rule }.apply(to: event)
-            } else if let tap = me.lock.withLock({ me.tap }) {
-                CGEvent.tapEnable(tap: tap, enable: true) // macOS paused it
-            }
-            return Unmanaged.passUnretained(event)
+            Unmanaged<MouseTap>.fromOpaque(context!).takeUnretainedValue().handle(type, event) ? nil : Unmanaged.passUnretained(event)
         }
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
-                                          eventsOfInterest: 1 << CGEventType.scrollWheel.rawValue, callback: callback,
+                                          eventsOfInterest: events, callback: callback,
                                           userInfo: Unmanaged.passUnretained(self).toOpaque()) else { return false }
         lock.withLock { self.tap = tap }
+        self.events = events
         let ready = DispatchSemaphore(value: 0)
         let thread = Thread { [self] in
             CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
@@ -81,7 +113,7 @@ public final class ScrollTap: @unchecked Sendable {
             ready.signal()
             CFRunLoopRun()
         }
-        thread.name = "underglow.scroll"
+        thread.name = "underglow.mouse"
         thread.qualityOfService = .userInteractive
         thread.start()
         ready.wait()
@@ -89,6 +121,7 @@ public final class ScrollTap: @unchecked Sendable {
     }
 
     private func stop() {
+        events = 0
         guard let old = lock.withLock({ () -> CFMachPort? in defer { tap = nil }; return tap }) else { return }
         CGEvent.tapEnable(tap: old, enable: false)
         CFMachPortInvalidate(old)

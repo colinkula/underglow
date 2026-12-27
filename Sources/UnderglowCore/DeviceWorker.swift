@@ -43,7 +43,7 @@ public struct DeviceState: Equatable, Sendable {
 }
 
 /// What a write changes. At most one write per slot waits at a time: the newest wins.
-public enum Slot: Hashable, Sendable { case effect, brightness }
+public enum Slot: Hashable, Sendable { case effect, brightness, dpi, dpiSteps, sleepTime }
 
 public struct PendingWrites {
     private var order: [Slot] = []

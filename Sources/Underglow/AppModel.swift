@@ -26,10 +26,19 @@ final class AppModel: ObservableObject {
     @Published var standardWheel: Bool { didSet { defaults.set(standardWheel, forKey: "standardWheel"); wheelSettingChanged(turnedOn: standardWheel) } }
     @Published var steadyWheel: Bool { didSet { defaults.set(steadyWheel, forKey: "steadyWheel"); wheelSettingChanged(turnedOn: steadyWheel) } }
     @Published var linesPerClick: Int { didSet { defaults.set(linesPerClick, forKey: "linesPerClick"); updateScrolling() } }
+    @Published var backButton: ButtonAction { didSet { defaults.set(backButton.rawValue, forKey: "backButton"); wheelSettingChanged(turnedOn: backButton != .standard) } }
+    @Published var forwardButton: ButtonAction { didSet { defaults.set(forwardButton.rawValue, forKey: "forwardButton"); wheelSettingChanged(turnedOn: forwardButton != .standard) } }
     @Published private(set) var scrollingBlocked = false
 
+    // Kept on the mouse, so these are nil until it has been read.
+    @Published private(set) var dpi: Int?
+    @Published private(set) var dpiSteps: DPISteps?
+    @Published private(set) var sleepTime: Int?
+    private var pendingDPI: DispatchWorkItem?
+
     /// Programs that have used the lights, and whether they still may.
-    @Published private(set) var apps: [String: Bool] { didSet { defaults.set(apps, forKey: "apps") } }
+    @Published private(set) var apps: [String: Bool] { didSet { if !isPreview { defaults.set(apps, forKey: "apps") } } }
+    private var isPreview = false
     /// Whose lights are showing, if not the person's own.
     @Published private(set) var borrower: String?
 
@@ -38,14 +47,12 @@ final class AppModel: ObservableObject {
     private var server: SocketServer?
     private var previewUntil = Date.distantPast
     private var requestTimes: [Date] = []
-    private let scrollTap = ScrollTap()
+    private var mouseTap: MouseTap!
     private var permissionTimer: Timer?
     private let defaults = UserDefaults.standard
     private let log = Logger(subsystem: "local.underglow", category: "app")
     private let keyboardWorker = AppModel.makeKeyboardWorker()
-    private let mouseWorker = DeviceWorker(label: "mouse", transactionIDs: [0x1F]) {
-        RazerUSB.open { pid, name in pid == 0x00C5 || pid == 0x00C4 || name.hasPrefix("Razer DeathAdder V3 HyperSpeed") }
-    }
+    private let mouseWorker = AppModel.makeMouseWorker()
     private var monitor: USBMonitor?
     private var timer: Timer?
     private var appsWatch: NSKeyValueObservation?
@@ -60,6 +67,8 @@ final class AppModel: ObservableObject {
 
     init() {
         menuBarStyle = MenuBarStyle(rawValue: defaults.string(forKey: "menuBarStyle") ?? "") ?? .percentages
+        backButton = ButtonAction(rawValue: defaults.string(forKey: "backButton") ?? "") ?? .standard
+        forwardButton = ButtonAction(rawValue: defaults.string(forKey: "forwardButton") ?? "") ?? .standard
         apps = defaults.dictionary(forKey: "apps") as? [String: Bool] ?? [:]
         standardWheel = defaults.bool(forKey: "standardWheel")
         steadyWheel = defaults.bool(forKey: "steadyWheel")
@@ -71,6 +80,14 @@ final class AppModel: ObservableObject {
         } else {
             ownsLights = false
         }
+        mouseTap = MouseTap { [weak self] button in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    (button == 3 ? self.backButton : self.forwardButton).perform()
+                }
+            }
+        }
     }
 
     func start() {
@@ -81,6 +98,12 @@ final class AppModel: ObservableObject {
                 guard let self else { return }
                 self.log.info("light \(String(describing: slot), privacy: .public) ok=\(ok) \(ms, format: .fixed(precision: 1)) ms")
                 if self.lightsWaiting == ok { self.lightsWaiting = !ok }
+            }
+        }
+        mouseWorker.onWrite = { [weak self] slot, ok, ms in
+            MainActor.assumeIsolated {
+                self?.log.info("mouse \(String(describing: slot), privacy: .public) ok=\(ok) \(ms, format: .fixed(precision: 1)) ms")
+                if !ok { self?.readMouseSettings() } // show what the mouse really has
             }
         }
         monitor = USBMonitor { [weak self] in MainActor.assumeIsolated { self?.scanSoon() } }
@@ -290,7 +313,9 @@ final class AppModel: ObservableObject {
             scan()
         } else {
             if lightsWaiting { updateLights() }
-            if Date().timeIntervalSince(lastBatteryRead) > 300 { refreshBatteries() }
+            // Someone is at the Mac, so a sleeping device may just have woken up.
+            let asleep = keyboard.connection == .asleep || mouse.connection == .asleep
+            if Date().timeIntervalSince(lastBatteryRead) > (asleep ? 25 : 300) { refreshBatteries() }
         }
     }
 
@@ -302,7 +327,9 @@ final class AppModel: ObservableObject {
     }
 
     private func mouseChanged(_ state: DeviceState) {
+        let cameBack = state.connection == .ready && mouse.connection != .ready
         mouse = state
+        if cameBack { readMouseSettings() }
         if let battery = state.battery, mouseAlert.shouldWarn(battery, threshold: alertThreshold) { warn("Mouse", battery) }
     }
 
@@ -315,6 +342,53 @@ final class AppModel: ObservableObject {
             content.body = "Plug it in when you get a chance."
             center.add(UNNotificationRequest(identifier: "low-\(device)", content: content, trigger: nil))
         }
+    }
+
+    // MARK: Mouse settings
+
+    /// The DPI button changes the speed without telling anyone, so this also runs when the panel opens.
+    func readMouseSettings() {
+        mouseWorker.read(.dpi) { [weak self] reply in
+            MainActor.assumeIsolated {
+                guard let self, let reply, self.pendingDPI == nil else { return }
+                let value = Int(reply[1]) << 8 | Int(reply[2])
+                if DPISteps.range.contains(value), self.dpi != value { self.dpi = value }
+            }
+        }
+        mouseWorker.read(.dpiSteps) { [weak self] reply in
+            MainActor.assumeIsolated { if let self, let steps = reply.flatMap(DPISteps.init(reply:)), steps != self.dpiSteps { self.dpiSteps = steps } }
+        }
+        mouseWorker.read(.sleepTime) { [weak self] reply in
+            MainActor.assumeIsolated { if let self, let reply { self.sleepTime = Int(reply[0]) << 8 | Int(reply[1]) } }
+        }
+    }
+
+    func setDPI(_ value: Int) {
+        guard value != dpi else { return }
+        dpi = value
+        mouseWorker.write(.setDPI(value, keep: false), in: .dpi)
+        // Save it on the mouse once the slider settles, so it survives the mouse sleeping.
+        pendingDPI?.cancel()
+        let save = DispatchWorkItem { [weak self] in
+            self?.pendingDPI = nil
+            self?.mouseWorker.write(.setDPI(value, keep: true), in: .dpi)
+        }
+        pendingDPI = save
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: save)
+    }
+
+    func setDPISteps(_ change: (inout DPISteps) -> Void) {
+        guard var steps = dpiSteps else { return }
+        change(&steps)
+        guard steps != dpiSteps else { return }
+        dpiSteps = steps
+        mouseWorker.write(.setDPISteps(steps), in: .dpiSteps)
+        readMouseSettings()
+    }
+
+    func setSleepTime(_ seconds: Int) {
+        sleepTime = seconds
+        mouseWorker.write(.setSleepTime(seconds: seconds), in: .sleepTime)
     }
 
     // MARK: Scrolling
@@ -336,9 +410,13 @@ final class AppModel: ObservableObject {
         CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
         let natural = CFPreferencesCopyAppValue("com.apple.swipescrolldirection" as CFString, kCFPreferencesAnyApplication) as? Bool ?? true
         let rule = ScrollRule(flip: standardWheel && natural, linesPerClick: steadyWheel ? linesPerClick : nil)
-        let working = rule.doesNothing || AXIsProcessTrusted()
-        scrollingBlocked = !(scrollTap.set(working ? rule : ScrollRule()) && working)
-        log.notice("scrolling flip=\(rule.flip) lines=\(rule.linesPerClick ?? 0) blocked=\(self.scrollingBlocked)")
+        var buttons: Set<Int64> = []
+        if backButton != .standard { buttons.insert(3) }
+        if forwardButton != .standard { buttons.insert(4) }
+        let rules = MouseTap.Rules(scroll: rule, buttons: buttons)
+        let working = rules.doesNothing || AXIsProcessTrusted()
+        scrollingBlocked = !(mouseTap.set(working ? rules : MouseTap.Rules()) && working)
+        log.notice("scrolling flip=\(rule.flip) lines=\(rule.linesPerClick ?? 0) buttons=\(buttons.count) blocked=\(self.scrollingBlocked)")
         // macOS doesn't say when Accessibility is allowed, so look once a second, only while waiting.
         if !scrollingBlocked {
             permissionTimer?.invalidate()
@@ -386,6 +464,12 @@ final class AppModel: ObservableObject {
         }
     }
 
+    nonisolated static func makeMouseWorker() -> DeviceWorker {
+        DeviceWorker(label: "mouse", transactionIDs: [0x1F]) {
+            RazerUSB.open { pid, name in pid == 0x00C5 || pid == 0x00C4 || name.hasPrefix("Razer DeathAdder V3 HyperSpeed") }
+        }
+    }
+
     nonisolated static func makeKeyboardWorker() -> DeviceWorker {
         DeviceWorker(label: "keyboard", transactionIDs: [0x80, 0x9F, 0x1F]) {
             RazerUSB.open { pid, name in pid == 0x02F5 || name.hasPrefix("Razer Reclusa Mini") }
@@ -397,9 +481,16 @@ final class AppModel: ObservableObject {
     /// Made-up values for `--snapshots`. Never talks to a device.
     static func preview(keyboard: DeviceState, mouse: DeviceState, look: Look, waiting: Bool = false, macRazer: Bool = false, scrollingBlocked: Bool = false, borrower: String? = nil) -> AppModel {
         let model = AppModel()
+        model.isPreview = true
         (model.keyboard, model.mouse, model.look) = (keyboard, mouse, look)
         (model.lightsWaiting, model.macRazerRunning, model.scrollingBlocked) = (waiting, macRazer, scrollingBlocked)
         model.borrower = borrower
+        model.apps = ["claude-code": true]
+        (model.dpi, model.sleepTime) = (1600, 300)
+        var steps = [UInt8](repeating: 0, count: 80)
+        for (i, v) in [400, 800, 1600].enumerated() { steps[3 + i * 7] = UInt8(i + 1); steps[4 + i * 7] = UInt8(v >> 8); steps[5 + i * 7] = UInt8(v & 0xFF) }
+        (steps[1], steps[2]) = (3, 3)
+        model.dpiSteps = DPISteps(reply: steps)
         return model
     }
 }

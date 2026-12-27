@@ -62,6 +62,57 @@ enum HardwareCheck {
         exit(failures == 0 && unchanged ? 0 : 1)
     }
 
+    /// Needs Input Monitoring, so start it through macOS with Underglow closed:
+    /// `open -W --stdout out.txt Underglow.app --args --check-mouse`. Puts every setting back.
+    static func runMouse() -> Never {
+        setvbuf(stdout, nil, _IONBF, 0)
+        let worker = AppModel.makeMouseWorker()
+        var state = DeviceState(), times: [Double] = [], failures = 0
+        worker.onState = { state = $0 }
+        worker.onWrite = { _, ok, ms in if ok { times.append(ms) } else { failures += 1 } }
+        func wait() { worker.waitUntilIdle(); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        func read(_ command: Command) -> [UInt8]? {
+            var out: [UInt8]?
+            worker.read(command) { out = $0 }
+            wait()
+            return out
+        }
+        func dpi() -> Int? { read(.dpi).map { Int($0[1]) << 8 | Int($0[2]) } }
+
+        // It may be asleep: give someone 30 seconds to move it.
+        let patience = Date().addingTimeInterval(30)
+        repeat {
+            worker.reconnect()
+            wait()
+            if state.connection != .ready { RunLoop.main.run(until: Date().addingTimeInterval(0.5)) }
+        } while state.connection != .ready && Date() < patience
+        print("mouse:", state.connection, state.battery.map { "\($0.percent)%" } ?? "no battery reading")
+        guard state.connection == .ready, let before = dpi(), let stepsBefore = read(.dpiSteps), let sleepBefore = read(.sleepTime),
+              let steps = DPISteps(reply: stepsBefore) else { print("couldn't read its settings"); exit(1) }
+        print("DPI \(before), button steps \(steps.values), active \(steps.active), numbers \(steps.numbers), sleeps after \(Int(sleepBefore[0]) << 8 | Int(sleepBefore[1])) s")
+
+        var good = true
+        func check(_ name: String, _ ok: Bool) { print(ok ? "ok  " : "FAIL", name); good = good && ok }
+        for value in [800, 1600, 3200, 1250] { worker.write(.setDPI(value, keep: false), in: .dpi); wait(); check("temporary DPI \(value)", dpi() == value) }
+        worker.write(.setDPI(before, keep: true), in: .dpi); wait()
+        check("DPI put back", dpi() == before)
+        var changed = steps
+        if changed.values.count < DPISteps.most { changed.add() } else { changed.removeLast() }
+        worker.write(.setDPISteps(changed), in: .dpiSteps); wait()
+        check("changed button steps \(changed.values)", read(.dpiSteps).flatMap(DPISteps.init(reply:)) == changed)
+        worker.write(.setDPISteps(steps), in: .dpiSteps); wait()
+        check("button steps put back", read(.dpiSteps).flatMap(DPISteps.init(reply:)) == steps)
+        let sleep = Int(sleepBefore[0]) << 8 | Int(sleepBefore[1])
+        worker.write(.setSleepTime(seconds: sleep == 120 ? 180 : 120), in: .sleepTime); wait()
+        check("changed sleep time", read(.sleepTime).map { Int($0[0]) << 8 | Int($0[1]) } == (sleep == 120 ? 180 : 120))
+        worker.write(.setSleepTime(seconds: sleep), in: .sleepTime); wait()
+        check("sleep time put back", read(.sleepTime).map { Array($0[0...1]) } == Array(sleepBefore[0...1]))
+        if dpi() != before { worker.write(.setDPI(before, keep: true), in: .dpi); wait() }
+        check("DPI still \(before)", dpi() == before)
+        report("writes", times)
+        exit(good && failures == 0 ? 0 : 1)
+    }
+
     private static func report(_ name: String, _ times: [Double]) {
         guard !times.isEmpty else { return print(name, "no replies") }
         let sorted = times.sorted()

@@ -38,6 +38,7 @@ final class StatusItemController: NSObject {
         let ms = Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e6
         log.notice("panel opened in \(ms, format: .fixed(precision: 1)) ms")
         model.refreshBatteries()
+        model.readMouseSettings()
     }
 
     func showSettings() {

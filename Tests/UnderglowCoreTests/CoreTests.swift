@@ -39,7 +39,7 @@ func worker(_ link: FakeLink, ids: [UInt8] = [0x80]) -> DeviceWorker {
         #expect(bytes[88] == 2 ^ 7 ^ 0x80)
     }
 
-    @Test func everyWriteUsesTemporaryMemory() {
+    @Test func everyKeyboardWriteUsesTemporaryMemory() {
         let writes = Effect.allCases.map { Command.effect($0, color: RGB(255, 255, 255)) } + [.brightness(percent: 50)]
         for write in writes {
             #expect(!write.isRead)
@@ -325,5 +325,74 @@ final class Box<T>: @unchecked Sendable { var value: T; init(_ value: T) { self.
         print("socket round trip: \(each) ms each")
         #expect(each < 10)
         #expect(SocketClient.send("GET", "/", socketPath: path + "x") == nil)
+    }
+}
+
+@Suite struct MouseTests {
+    let reply: [UInt8] = [1, 2, 3, 1, 1, 0x90, 1, 0x90, 0, 0, 2, 3, 0x20, 3, 0x20, 0, 0, 3, 6, 0x40, 6, 0x40, 0, 0] + [UInt8](repeating: 0, count: 56)
+
+    @Test func stepsRoundTrip() throws {
+        let steps = try #require(DPISteps(reply: reply))
+        #expect(steps.values == [400, 800, 1600] && steps.active == 2)
+        #expect(Command.setDPISteps(steps).arguments == Array(reply.prefix(24)))
+    }
+    @Test func addingAndRemoving() throws {
+        var steps = try #require(DPISteps(reply: reply))
+        for _ in 0..<9 { steps.add() }
+        #expect(steps.values == [400, 800, 1600, 3200, 6400] && steps.numbers == [1, 2, 3, 4, 5])
+        for _ in 0..<9 { steps.removeLast() }
+        #expect(steps.values == [400] && steps.active == 1)
+    }
+    @Test func nonsenseIsRefused() {
+        #expect(DPISteps(reply: []) == nil)
+        #expect(DPISteps(reply: [UInt8](repeating: 0, count: 80)) == nil)
+        #expect(DPISteps(reply: [UInt8](repeating: 255, count: 80)) == nil)
+    }
+    @Test func limits() {
+        #expect(Command.setDPI(0, keep: false).arguments == [0, 0, 100, 0, 100, 0, 0])
+        #expect(Command.setDPI(99999, keep: true).arguments == [1, 0x65, 0x90, 0x65, 0x90, 0, 0])
+        #expect(Command.setSleepTime(seconds: 5).arguments == [0, 60])
+    }
+    @Test func onlyChosenButtonsAreTaken() {
+        let pressed = Box<[Int64]>([])
+        let tap = MouseTap { pressed.value.append($0) }
+        func click(_ button: Int64, _ type: CGEventType) -> Bool {
+            let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: .zero, mouseButton: .center)!
+            e.setIntegerValueField(.mouseEventButtonNumber, value: button)
+            return tap.handle(type, e)
+        }
+        #expect(!click(3, .otherMouseDown))
+        #expect(MouseTap.Rules(scroll: ScrollRule(flip: true)).events == 1 << CGEventType.scrollWheel.rawValue)
+        #expect(MouseTap.Rules().events == 0)
+    }
+}
+
+/// Throws broken and random input at everything another program can reach. Passing means no crash
+/// and nothing stored that breaks the limits.
+@Suite struct Fuzz {
+    @Test func apiSurvivesJunk() throws {
+        var random = SystemRandomNumberGenerator()
+        let body = ##"{"color":"#FF8800","seconds":3,"alert":true}"##
+        let start = Array("PUT /v1/lights/a/b HTTP/1.1\r\nContent-Length: \(body.utf8.count)\r\n\r\n\(body)".utf8)
+        var leases = Leases(), accepted = 0
+        for _ in 0..<20_000 {
+            var bytes = start
+            for _ in 0..<Int.random(in: 1...6, using: &random) {
+                switch Int.random(in: 0...2, using: &random) {
+                case 0: bytes[Int.random(in: 0..<bytes.count, using: &random)] = .random(in: 0...255, using: &random)
+                case 1: bytes.remove(at: Int.random(in: 0..<bytes.count, using: &random))
+                default: bytes.insert(.random(in: 0...255, using: &random), at: Int.random(in: 0...bytes.count, using: &random))
+                }
+            }
+            guard case .ready(let r) = HTTPRequest.parse(Data(bytes)), r.path.count == 4,
+                  let wanted = try? JSONDecoder().decode(LightRequest.self, from: r.body) else { continue }
+            if (try? leases.put(wanted, app: r.path[2], session: r.path[3])) != nil { accepted += 1 }
+        }
+        print("junk requests that were still valid: \(accepted) of 20000")
+        #expect(accepted > 100)
+        if let top = leases.top {
+            #expect(top.commands.allSatisfy { !$0.isRead && $0.arguments[0] == 0 && $0.commandClass == 0x0F })
+            #expect(top.ends.timeIntervalSinceNow <= Leases.longest)
+        }
     }
 }

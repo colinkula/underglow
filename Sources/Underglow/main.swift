@@ -9,6 +9,7 @@ MainActor.assumeIsolated {
         do { try Snapshots.write(to: URL(fileURLWithPath: arguments[flag + 1])) } catch { print(error); exit(1) }
         exit(0)
     }
+    if arguments.contains("--check-mouse") { HardwareCheck.runMouse() }
     if arguments.contains("--check") { HardwareCheck.run() }
     // One owner for the devices: a second copy steps aside.
     if let id = Bundle.main.bundleIdentifier,

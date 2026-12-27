@@ -28,6 +28,8 @@ struct PanelView: View {
             Divider()
             LightsView(model: model)
             Divider()
+            SpeedView(model: model)
+            Divider()
             HStack {
                 Button("Settings…", action: openSettings)
                 Spacer()
@@ -92,6 +94,11 @@ private struct LightsView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Lights")
+                // On the same line, so the panel keeps its size as programs come and go.
+                if let borrower = model.borrower {
+                    Text(AppModel.displayName(borrower)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .accessibilityLabel("In use by \(AppModel.displayName(borrower))")
+                }
                 Spacer()
                 Picker("Effect", selection: Binding(get: { model.look.effect }, set: { new in model.setLook { $0.effect = new } })) {
                     Text("Solid").tag(Effect.solid)
@@ -118,9 +125,6 @@ private struct LightsView: View {
             }
             .disabled(model.look.effect == .off)
 
-            if let borrower = model.borrower, !model.lightsWaiting {
-                Text("\(AppModel.displayName(borrower)) is using the lights.").font(.caption).foregroundStyle(.secondary)
-            }
             if model.lightsWaiting {
                 Text("The keyboard is asleep. It'll update soon after you use it.").font(.caption).foregroundStyle(.secondary)
             }
@@ -157,6 +161,27 @@ private struct LightsView: View {
         }
         .disabled(!model.look.effect.usesColor)
         .opacity(model.look.effect.usesColor ? 1 : 0.35)
+    }
+}
+
+private struct SpeedView: View {
+    @ObservedObject var model: AppModel
+    // Each step along the slider feels like the same change, from 400 to 6400.
+    private static let low = 400.0, high = 6400.0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Mouse speed")
+                Spacer()
+                Text(model.dpi.map { "\($0) DPI" } ?? "").monospacedDigit().foregroundStyle(.secondary)
+            }
+            Slider(value: Binding(
+                get: { log(min(max(Double(model.dpi ?? 1600), Self.low), Self.high) / Self.low) / log(Self.high / Self.low) },
+                set: { model.setDPI(Int((Self.low * pow(Self.high / Self.low, $0) / 50).rounded()) * 50) }), in: 0...1)
+                .accessibilityLabel("Mouse speed")
+        }
+        .disabled(model.mouse.connection != .ready || model.dpi == nil)
     }
 }
 
