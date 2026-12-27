@@ -6,12 +6,6 @@ import UnderglowCore
 import UserNotifications
 import os
 
-struct Look: Codable, Equatable {
-    var effect: Effect = .solid
-    var color = RGB(255, 255, 255)
-    var brightness = 100
-}
-
 enum MenuBarStyle: String, CaseIterable { case percentages, icon }
 
 /// What the app shows and wants. The screen changes at once; the workers catch up in the background.
@@ -36,6 +30,7 @@ final class AppModel: ObservableObject {
     }
     private var monitor: USBMonitor?
     private var timer: Timer?
+    private var appsWatch: NSKeyValueObservation?
     private var pendingScan: DispatchWorkItem?
     private var pendingSave: DispatchWorkItem?
     private var lastBatteryRead = Date.distantPast
@@ -72,8 +67,9 @@ final class AppModel: ObservableObject {
         for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.scanSoon() } }
         }
-        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
-            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.checkForMacRazer() } }
+        // Not the launch and quit notifications: macOS doesn't send those for menu bar apps.
+        appsWatch = NSWorkspace.shared.observe(\.runningApplications) { [weak self] _, _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.checkForMacRazer() } }
         }
         let timer = Timer(timeInterval: 30, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
         timer.tolerance = 10
@@ -93,7 +89,7 @@ final class AppModel: ObservableObject {
         change(&next)
         guard next != look || !ownsLights else { return }
         // Only send what changed: the keyboard may be showing an effect this app doesn't offer.
-        let effectChanged = next.effect != look.effect || next.color != look.color || lightsWaiting
+        let effectChanged = next.effect != look.effect || next.color != look.color || next.speed != look.speed || lightsWaiting
         let brightnessChanged = next.brightness != look.brightness || lightsWaiting
         look = next
         ownsLights = true
@@ -110,8 +106,8 @@ final class AppModel: ObservableObject {
 
     private func sendLook(effect: Bool = true, brightness: Bool = true) {
         guard ownsLights else { return }
-        if effect { keyboardWorker.write(.effect(look.effect, color: look.color), in: .effect) }
-        if brightness { keyboardWorker.write(.brightness(percent: look.brightness), in: .brightness) }
+        if effect { keyboardWorker.write(look.effectCommand, in: .effect) }
+        if brightness { keyboardWorker.write(look.brightnessCommand, in: .brightness) }
     }
 
     private func showSavedLook() {
@@ -122,7 +118,9 @@ final class AppModel: ObservableObject {
                 case 0: self.look.effect = .off
                 case 2: self.look.effect = .breathe
                 case 3: self.look.effect = .spectrum
-                case 4: self.look.effect = .wave
+                case 4:
+                    self.look.effect = .wave
+                    self.look.speed = WaveSpeed.speed(fromByte: reply[4])
                 default: self.look.effect = .solid
                 }
                 if self.look.effect.usesColor { self.look.color = RGB(fromLEDs: reply[6...8]) }
@@ -208,7 +206,10 @@ final class AppModel: ObservableObject {
     }
 
     private func checkForMacRazer() {
-        macRazerRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.macrazer.menubar").isEmpty
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.macrazer.menubar").contains { !$0.isTerminated }
+        guard running != macRazerRunning else { return }
+        macRazerRunning = running
+        log.notice("MacRazer running: \(running)")
     }
 
     func quitMacRazer() {

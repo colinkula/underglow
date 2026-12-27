@@ -71,14 +71,14 @@ public struct Command: Equatable {
         return Command(0x0F, 0x04, size: 3, [temporary, backlight, value])
     }
 
-    public static func effect(_ effect: Effect, color: RGB) -> Command {
+    public static func effect(_ effect: Effect, color: RGB, speed: Double = Look.standardSpeed) -> Command {
         let rgb = color.forLEDs
         let head = [temporary, backlight]
         switch effect {
         case .solid: return Command(0x0F, 0x02, size: 9, head + [1, 0, 0, 1] + rgb)
         case .breathe: return Command(0x0F, 0x02, size: 9, head + [2, 1, 0, 1] + rgb)
         case .spectrum: return Command(0x0F, 0x02, size: 6, head + [3, 0, 0, 0])
-        case .wave: return Command(0x0F, 0x02, size: 6, head + [4, 1, 0x28, 0])
+        case .wave: return Command(0x0F, 0x02, size: 6, head + [4, 1, WaveSpeed.byte(speed), 0])
         case .off: return Command(0x0F, 0x02, size: 6, head + [0, 0, 0, 0])
         }
     }

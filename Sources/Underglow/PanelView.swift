@@ -104,26 +104,11 @@ private struct LightsView: View {
                 .labelsHidden()
                 .fixedSize()
             }
-            // Dimmed rather than removed, so the panel never jumps in size.
-            HStack(spacing: 4) {
-                ForEach(Self.swatches, id: \.0) { name, rgb in
-                    Button { model.setLook { $0.color = rgb } } label: {
-                        Circle().fill(rgb.color)
-                            .overlay(Circle().strokeBorder(.primary.opacity(0.2)))
-                            .frame(width: 20, height: 20)
-                            .padding(3)
-                            .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: model.look.color == rgb ? 2 : 0))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(name)
-                    .accessibilityAddTraits(model.look.color == rgb ? .isSelected : [])
-                }
-                Spacer(minLength: 0)
-                ColorPicker("Other color", selection: Binding(get: { model.look.color.color }, set: { new in model.setLook { $0.color = RGB(new) } }), supportsOpacity: false)
-                    .labelsHidden()
+            // One row of a fixed height, so the panel never jumps in size.
+            Group {
+                if model.look.effect == .wave { speed } else { colors }
             }
-            .disabled(!model.look.effect.usesColor)
-            .opacity(model.look.effect.usesColor ? 1 : 0.35)
+            .frame(height: 26)
 
             HStack(spacing: 8) {
                 Image(systemName: "sun.min").foregroundStyle(.secondary)
@@ -138,6 +123,37 @@ private struct LightsView: View {
             }
         }
         .disabled(model.keyboard.connection == .missing)
+    }
+
+    private var speed: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "tortoise").foregroundStyle(.secondary)
+            Slider(value: Binding(get: { model.look.speed }, set: { new in model.setLook { $0.speed = new } }), in: 0...1)
+                .accessibilityLabel("Wave speed")
+            Image(systemName: "hare").foregroundStyle(.secondary)
+        }
+    }
+
+    private var colors: some View {
+        HStack(spacing: 4) {
+            ForEach(Self.swatches, id: \.0) { name, rgb in
+                Button { model.setLook { $0.color = rgb } } label: {
+                    Circle().fill(rgb.color)
+                        .overlay(Circle().strokeBorder(.primary.opacity(0.2)))
+                        .frame(width: 20, height: 20)
+                        .padding(3)
+                        .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: model.look.color == rgb ? 2 : 0))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(name)
+                .accessibilityAddTraits(model.look.color == rgb ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+            ColorPicker("Other color", selection: Binding(get: { model.look.color.color }, set: { new in model.setLook { $0.color = RGB(new) } }), supportsOpacity: false)
+                .labelsHidden()
+        }
+        .disabled(!model.look.effect.usesColor)
+        .opacity(model.look.effect.usesColor ? 1 : 0.35)
     }
 }
 

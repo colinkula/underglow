@@ -3,7 +3,7 @@ import Foundation
 import UnderglowCore
 
 /// `Underglow --check`: runs the real device code against the keyboard, prints timings, then puts
-/// the keyboard's saved lighting back. Changes temporary memory only.
+/// the lighting back. Changes temporary memory only.
 @MainActor
 enum HardwareCheck {
     static func run() -> Never {
@@ -41,8 +41,21 @@ enum HardwareCheck {
         wait()
         report("slider drag", times)
 
-        if effect[2] == 1 { worker.write(.effect(.solid, color: RGB(fromLEDs: effect[6...8])), in: .effect) }
-        worker.write(.brightness(percent: Int((Double(brightness[2]) / 2.55).rounded())), in: .brightness)
+        times = []
+        for speed in [0, 0.5, 1] {
+            worker.write(Look(effect: .wave, speed: speed).effectCommand, in: .effect)
+            wait(2)
+        }
+        report("wave speeds, slow to fast", times)
+
+        // Put back what the app was showing, or else the keyboard's own saved lighting.
+        if let data = UserDefaults.standard.data(forKey: "look"), let look = try? JSONDecoder().decode(Look.self, from: data) {
+            worker.write(look.effectCommand, in: .effect)
+            worker.write(look.brightnessCommand, in: .brightness)
+        } else {
+            if effect[2] == 1 { worker.write(.effect(.solid, color: RGB(fromLEDs: effect[6...8])), in: .effect) }
+            worker.write(.brightness(percent: Int((Double(brightness[2]) / 2.55).rounded())), in: .brightness)
+        }
         wait()
         let unchanged = read(.savedEffect) == effect && read(.savedBrightness) == brightness
         print("failures:", failures, "| saved lighting unchanged:", unchanged)

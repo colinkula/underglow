@@ -36,7 +36,7 @@ final class StatusItemController: NSObject {
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
         let ms = Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e6
-        log.info("panel opened in \(ms, format: .fixed(precision: 1)) ms")
+        log.notice("panel opened in \(ms, format: .fixed(precision: 1)) ms")
         model.refreshBatteries()
     }
 

@@ -50,6 +50,20 @@ func worker(_ link: FakeLink, ids: [UInt8] = [0x80]) -> DeviceWorker {
         #expect(Command.effect(.solid, color: RGB(255, 0, 0)).arguments == [0, 5, 1, 0, 0, 1, 255, 0, 0])
     }
 
+    @Test func waveSpeed() {
+        #expect(WaveSpeed.byte(0) == 200)
+        #expect(WaveSpeed.byte(0.5) == 0x28) // Razer's default sits in the middle
+        #expect(WaveSpeed.byte(1) == 8)
+        #expect(WaveSpeed.byte(7) == 8)
+        #expect(abs(WaveSpeed.speed(fromByte: 0x28) - 0.5) < 0.01)
+        #expect(Look(effect: .wave, speed: 1).effectCommand.arguments == [0, 5, 4, 1, 8, 0])
+    }
+
+    @Test func lightsSavedByTheFirstVersionStillLoad() throws {
+        let old = Data(#"{"effect":"breathe","color":{"red":1,"green":2,"blue":3},"brightness":40}"#.utf8)
+        #expect(try JSONDecoder().decode(Look.self, from: old) == Look(effect: .breathe, color: RGB(1, 2, 3), brightness: 40))
+    }
+
     @Test func brightnessIsClamped() {
         #expect(Command.brightness(percent: 400).arguments[2] == 255)
         #expect(Command.brightness(percent: -4).arguments[2] == 0)

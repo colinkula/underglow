@@ -2,7 +2,7 @@
 
 A small, Mac-style menu bar app for a Razer Reclusa Mini 65% keyboard and DeathAdder V3 HyperSpeed mouse. It also lets Colin's other projects use the keyboard lights through a simple local API.
 
-**Status:** step 1 built and installed 2026-12-27; waiting for Colin to try the panel and allow the mouse.
+**Status:** step 1 built and in use since 2026-12-27. Next: step 2, scrolling.
 
 ## What matters most
 1. **Smooth:** reacts right away, never stutters, recovers by itself after sleep or a replug.
@@ -19,7 +19,7 @@ A small, Mac-style menu bar app for a Razer Reclusa Mini 65% keyboard and DeathA
 | --- | --- | --- |
 | Batteries | both levels in the menu bar, low alerts | time remaining, "charge tonight" |
 | Scrolling | mouse-only direction, **steady scrolling** (same distance per wheel click) | per-app speed |
-| Lights | color, brightness, effects, per-key, off when the display sleeps | album colors from Disc Music |
+| Lights | color, brightness, effects, wave speed, per-key, off when the display sleeps | album colors from Disc Music; speed for Breathe and Spectrum (the keyboard has no setting for it, so Underglow would draw them itself, using more battery) |
 | Claude Code | working / needs you / done | click to jump to that session |
 | API | lights, progress bar, status; `underglow run -- <command>` shows progress, then green or red | |
 | Mouse | DPI, DPI presets, sleep timer, side buttons | per-app DPI |
@@ -81,7 +81,7 @@ Each one ends with something usable, tested on the real devices.
 - [ ] **1. Core app:** stable signing so permissions survive rebuilds, device workers, batteries, brightness, color, panel, open at login. Detects MacRazer and offers to quit it (two apps can read each other's replies). *Built. Still to check: mouse battery, panel opening time, sleep/wake and replug, login item, low battery alert.*
 - [ ] **2. Scrolling:** direction and steady scrolling, mouse only.
 - [ ] **3. API, command, Claude Code lights,** and a finished `docs/API.md`.
-- [ ] **4. Mouse:** DPI, presets, sleep timer, side buttons. Then retire MacRazer.
+- [ ] **4. Mouse:** DPI, presets, sleep timer, side buttons. Then delete MacRazer (already closed and not opening at login).
 - [ ] **5. Modes:** Everyday, Night, your own; lights off with the display.
 - [ ] **6. Keyboard:** press depth and remapping, then the rest if wanted.
 
