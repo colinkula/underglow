@@ -9,7 +9,7 @@ enum Snapshots {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let ready = AppModel.preview(keyboard: .init(connection: .ready, battery: .init(percent: 90, isCharging: true)),
                                      mouse: .init(connection: .ready, battery: .init(percent: 80, isCharging: false)),
-                                     look: Look(effect: .solid, color: RGB(255, 136, 0), brightness: 70))
+                                     look: Look(effect: .solid, color: RGB(255, 136, 0), brightness: 70), borrower: "claude-code")
         let trouble = AppModel.preview(keyboard: .init(connection: .asleep, battery: .init(percent: 12, isCharging: false)),
                                        mouse: .init(connection: .needsPermission), look: Look(effect: .wave), waiting: true, macRazer: true, scrollingBlocked: true)
         for (theme, name) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {

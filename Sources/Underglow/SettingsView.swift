@@ -44,6 +44,14 @@ struct SettingsView: View {
                     }
                 }
             }
+            if !model.apps.isEmpty {
+                Section("Apps that can use the lights") {
+                    ForEach(model.apps.keys.sorted(), id: \.self) { app in
+                        Toggle(AppModel.displayName(app), isOn: Binding(get: { model.apps[app] ?? true }, set: { model.setApp(app, allowed: $0) }))
+                            .contextMenu { Button("Remove from List") { model.forgetApp(app) } }
+                    }
+                }
+            }
             if model.mouse.connection == .needsPermission {
                 Section {
                     LabeledContent {

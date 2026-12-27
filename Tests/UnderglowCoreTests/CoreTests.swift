@@ -219,3 +219,111 @@ final class Box<T>: @unchecked Sendable { var value: T; init(_ value: T) { self.
         #expect(each < 0.1) // the target is 1 ms
     }
 }
+
+@Suite struct LeaseTests {
+    let start = Date(timeIntervalSince1970: 1000)
+
+    @Test func alertsGoFirstThenTheNewest() throws {
+        var l = Leases()
+        try l.put(LightRequest(color: "blue", seconds: 60), app: "a", session: "1", now: start)
+        try l.put(LightRequest(color: "amber", alert: true, seconds: 10), app: "b", session: "1", now: start)
+        try l.put(LightRequest(color: "green", seconds: 60), app: "c", session: "1", now: start)
+        #expect(l.top?.app == "b")
+        l.expire(now: start.addingTimeInterval(11))
+        #expect(l.top?.app == "c")
+        l.remove(app: "c", session: "1")
+        #expect(l.top?.app == "a")
+        l.expire(now: start.addingTimeInterval(61))
+        #expect(l.top == nil)
+    }
+
+    @Test func renewingDoesNotJumpAhead() throws {
+        var l = Leases()
+        try l.put(LightRequest(color: "blue"), app: "a", session: "1", now: start)
+        try l.put(LightRequest(color: "green"), app: "b", session: "1", now: start)
+        try l.put(LightRequest(color: "red"), app: "a", session: "1", now: start)
+        #expect(l.top?.app == "b")
+    }
+
+    @Test func badRequestsAreRefused() {
+        var l = Leases()
+        func status(_ r: LightRequest, app: String = "a") -> Int? {
+            do { try l.put(r, app: app, session: "s", now: start); return nil } catch { return (error as? APIError)?.status }
+        }
+        #expect(status(LightRequest(color: "#12345")) == 400)
+        #expect(status(LightRequest(color: "#+12345")) == 400)
+        #expect(status(LightRequest(progress: 101)) == 400)
+        #expect(status(LightRequest(seconds: 99999)) == 400)
+        #expect(status(LightRequest(seconds: .nan)) == 400)
+        #expect(status(LightRequest(), app: "../x") == 400)
+        #expect(status(LightRequest(), app: "") == 400)
+        for i in 0..<Leases.maximum { #expect(status(LightRequest(), app: "app\(i)") == nil) }
+        #expect(status(LightRequest(), app: "one-more") == 429)
+    }
+
+    @Test func progressFillsFromTheLeft() {
+        let commands = Command.progress(50, color: RGB(255, 255, 255))
+        #expect(commands.count == 6)
+        #expect(commands.allSatisfy { !$0.isRead && $0.arguments[0] == 0 })
+        let row = commands[0].arguments
+        #expect(row[5 + 7 * 3] == 255)
+        #expect(row[5 + 8 * 3] < 20)
+    }
+}
+
+@Suite struct ClaudeLights {
+    func action(_ name: String, _ more: [String: Any] = [:]) -> ClaudeCode.Action {
+        ClaudeCode.action(for: more.merging(["hook_event_name": name]) { $1 })
+    }
+    func color(_ a: ClaudeCode.Action) -> String? { if case .show(let r) = a { return r.color }; return nil }
+
+    @Test func states() {
+        #expect(color(action("UserPromptSubmit")) == "blue")
+        #expect(color(action("PermissionRequest")) == "amber")
+        #expect(color(action("PreToolUse", ["tool_name": "AskUserQuestion"])) == "amber")
+        #expect(color(action("PostToolUse", ["tool_name": "Bash"])) == "blue")
+        #expect(color(action("Stop")) == "green")
+        #expect(action("SessionEnd") == .clear)
+        #expect(action("Interrupt") == .clear)
+        #expect(color(action("StopFailure")) == "amber")
+    }
+    @Test func quietOnes() {
+        #expect(action("Notification", ["notification_type": "idle_prompt"]) == .ignore)
+        #expect(action("PostToolUse", ["agent_id": "x"]) == .ignore)
+        #expect(action("SomethingNew") == .ignore)
+    }
+}
+
+@Suite struct Server {
+    func parse(_ text: String) -> HTTPRequest.Parsed { HTTPRequest.parse(Data(text.utf8)) }
+    func status(_ p: HTTPRequest.Parsed) -> Int? { if case .bad(let e) = p { return e.status }; return nil }
+
+    @Test func parsing() {
+        #expect(parse("GET /v1/status HTTP/1.1\r\n\r\n") == .ready(HTTPRequest(method: "GET", path: ["v1", "status"], body: Data())))
+        #expect(parse("PUT /a HTTP/1.1\r\nContent-Length: 5\r\n\r\nab") == .needsMore)
+        #expect(status(parse("GET /v1/status HTTP/1.1\r\nOrigin: https://x.com\r\n\r\n")) == 403)
+        #expect(status(parse("PUT /a HTTP/1.1\r\nContent-Length: 999999\r\n\r\n")) == 413)
+        #expect(status(parse("PUT /a HTTP/1.1\r\nContent-Length: -1\r\n\r\n")) == 400)
+        #expect(status(parse("hello\r\n\r\n")) == 400)
+        #expect(status(parse(String(repeating: "x", count: 9000))) == 413)
+    }
+
+    @Test func roundTripIsPrivateAndQuick() throws {
+        let path = NSTemporaryDirectory() + "ug-\(getpid())/api.sock"
+        let server = SocketServer(path: path) { request, reply in reply(Answer(200, ["path": request.path.joined(separator: "/")])) }
+        try server.start()
+        defer { server.stop() }
+        var info = stat()
+        #expect(stat(path, &info) == 0 && info.st_mode & 0o777 == 0o600)
+        #expect(stat((path as NSString).deletingLastPathComponent, &info) == 0 && info.st_mode & 0o777 == 0o700)
+        let start = DispatchTime.now()
+        for _ in 0..<200 {
+            let reply = SocketClient.send("GET", "/v1/x", socketPath: path)
+            #expect(reply?.status == 200)
+        }
+        let each = Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e6 / 200
+        print("socket round trip: \(each) ms each")
+        #expect(each < 10)
+        #expect(SocketClient.send("GET", "/", socketPath: path + "x") == nil)
+    }
+}

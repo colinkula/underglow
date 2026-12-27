@@ -1,41 +1,76 @@
 # Using Underglow from another project
 
-> **Draft: none of this works yet.** It's the design for step 3 of [PLAN.md](../PLAN.md). Remove this note when it's built and tested.
+Lets a project show things on the keyboard lights. Works while Underglow is running on this Mac.
 
 Use the command unless you need many updates a second.
 
 ## Command
 ```sh
 underglow light --app my-app --color "#FF8800" --effect breathe --for 30s
-underglow keys W A S D --app my-app --color blue --for 10s
-underglow progress 60 --app my-app
-underglow alert --app my-app --color amber      # needs attention
-underglow clear --app my-app
-underglow status --json
-underglow run -- npm test                       # progress, then green or red
+underglow progress 60 --app my-app            # a bar across the keyboard
+underglow alert --app my-app                  # needs attention: goes first, amber
+underglow clear --app my-app                  # give the lights back
+underglow run -- npm test                     # blue while it runs, then green or red
+underglow status --json                       # batteries, connection, whose lights are on
 ```
 
+- **Colors:** `#RRGGBB`, or white, red, orange, amber, yellow, green, blue, purple, pink.
+- **Effects:** solid, breathe, spectrum, wave, off.
+- **Time:** `30s`, `5m`, `1h`. From half a second to an hour. If you leave it out: 30 seconds for `light`, 1 minute for `progress`, 5 minutes for `alert`.
+- **`--session name`** keeps two copies of the same app apart.
+- **Exit codes:** 0 worked, 64 wrong usage, 65 refused, 69 Underglow isn't running. `run` always returns the command's own code.
+
+If `underglow` isn't found, use `~/.local/bin/underglow`.
+
 ## Socket
-HTTP over a Unix socket at `~/Library/Application Support/Underglow/api.sock`. There is no network port.
+HTTP over a Unix socket at `~/Library/Application Support/Underglow/api.sock`. There's no network port, and only your Mac user can open it.
 
 | Request | Does |
 | --- | --- |
-| `GET /v1/status` | batteries, connection, current mode |
-| `PUT /v1/lights/{app}/{session}` | set or renew lights |
+| `GET /v1/status` | the same as `underglow status --json` |
+| `PUT /v1/lights/{app}/{session}` | set, change or renew lights |
 | `DELETE /v1/lights/{app}/{session}` | give the lights back |
-| `POST /v1/mode` | switch mode |
 
-```sh
-curl --unix-socket "$HOME/Library/Application Support/Underglow/api.sock" \
-  -X PUT http://localhost/v1/lights/my-app/main \
-  -H 'Content-Type: application/json' \
-  -d '{"color":"#FF8800","effect":"breathe","seconds":30}'
+The `PUT` body, all optional: `color`, `effect`, `progress` (0-100, instead of an effect), `alert` (true or false), `seconds`.
+
+```js
+// Node: fire and forget
+import http from "node:http";
+import { homedir } from "node:os";
+
+export function lights(body, app = "my-app", session = "main") {
+  const req = http.request({
+    socketPath: `${homedir()}/Library/Application Support/Underglow/api.sock`,
+    method: "PUT", path: `/v1/lights/${app}/${session}`, timeout: 300,
+    headers: { "Content-Length": Buffer.byteLength(JSON.stringify(body)) },
+  }, (res) => res.resume());
+  req.on("error", () => {});           // Underglow isn't running: carry on
+  req.on("timeout", () => req.destroy());
+  req.end(JSON.stringify(body));
+}
 ```
-In Node, pass `socketPath` to `http.request`.
+
+Limits: 100 requests a second and 32 active requests, shared by all apps. Aim for 30 a second or fewer.
+
+## Who gets the lights
+Alerts first, then the newest request, then the lights chosen in Underglow. Renewing a request keeps its place.
 
 ## Rules for projects
-1. Lights must be optional. If Underglow isn't installed or running, carry on without an error.
+1. Lights must be optional. If Underglow isn't there, carry on without an error.
 2. Never wait on it: send and move on, with a short timeout.
-3. Always set how long, and clear when finished.
-4. Use `alert` only when Colin has to do something.
+3. Say how long, and clear when finished. A crashed app's lights end by themselves.
+4. Use `alert` only when a person has to do something.
 5. Don't talk to the keyboard directly; only Underglow does.
+
+An app appears in Underglow's settings after its first request, with a switch to turn it off.
+
+## Claude Code
+Hooks in `~/.claude/settings.json` run `underglow claude`, which reads the event and shows:
+
+| Light | Means |
+| --- | --- |
+| Slow blue | working |
+| Slow amber | needs you: a permission, a question, a plan to approve, or an error |
+| Green for 4 seconds | done |
+
+It uses only the event's name and kind and the session's ID, never your prompts, files or output. To turn it off, use the Claude Code switch in Underglow's settings.

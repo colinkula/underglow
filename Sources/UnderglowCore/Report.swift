@@ -27,7 +27,7 @@ public enum Wire {
 
 /// Something Underglow may send. The initializer is private, so the list below is the complete
 /// allowlist: nothing else in the app, and nothing through the API, can build another command.
-public struct Command: Equatable {
+public struct Command: Equatable, Sendable {
     public let commandClass: UInt8
     public let commandID: UInt8
     public let size: UInt8
@@ -80,6 +80,27 @@ public struct Command: Equatable {
         case .spectrum: return Command(0x0F, 0x02, size: 6, head + [3, 0, 0, 0])
         case .wave: return Command(0x0F, 0x02, size: 6, head + [4, 1, WaveSpeed.byte(speed), 0])
         case .off: return Command(0x0F, 0x02, size: 6, head + [0, 0, 0, 0])
+        }
+    }
+
+    public static let rows = 5, columns = 16
+
+    /// A picture for the keys, row by row. Held in temporary memory only: the keyboard can't save one.
+    public static func picture(_ color: (_ row: Int, _ column: Int) -> RGB) -> [Command] {
+        let rows = (0..<rows).map { row in
+            Command(0x0F, 0x03, size: 0x47, [temporary, 0, UInt8(row), 0, UInt8(columns - 1)] + (0..<columns).flatMap { color(row, $0).forLEDs })
+        }
+        return rows + [Command(0x0F, 0x02, size: 12, [temporary, 0, 8])]
+    }
+
+    /// A bar that fills the keyboard from left to right.
+    public static func progress(_ percent: Int, color: RGB) -> [Command] {
+        let filled = Double(min(max(percent, 0), 100)) / 100 * Double(columns)
+        return picture { _, column in
+            // The leading column brightens gradually, so small steps still show. The rest glows faintly.
+            let amount = min(max(filled - Double(column), 0), 1)
+            func mix(_ value: UInt8) -> UInt8 { UInt8(Double(value) * (0.2 + 0.8 * amount)) }
+            return RGB(mix(color.red), mix(color.green), mix(color.blue))
         }
     }
 }

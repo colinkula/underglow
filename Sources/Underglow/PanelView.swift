@@ -118,6 +118,9 @@ private struct LightsView: View {
             }
             .disabled(model.look.effect == .off)
 
+            if let borrower = model.borrower, !model.lightsWaiting {
+                Text("\(AppModel.displayName(borrower)) is using the lights.").font(.caption).foregroundStyle(.secondary)
+            }
             if model.lightsWaiting {
                 Text("The keyboard is asleep. It'll update soon after you use it.").font(.caption).foregroundStyle(.secondary)
             }

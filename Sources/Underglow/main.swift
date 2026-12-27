@@ -18,5 +18,8 @@ MainActor.assumeIsolated {
     let model = AppModel()
     let status = StatusItemController(model: model)
     model.start()
+    NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+        MainActor.assumeIsolated { model.stopServer() }
+    }
     withExtendedLifetime(status) { app.run() }
 }

@@ -7,6 +7,7 @@ let package = Package(
     targets: [
         .target(name: "UnderglowCore"),
         .executableTarget(name: "Underglow", dependencies: ["UnderglowCore"]),
+        .executableTarget(name: "UnderglowCLI", dependencies: ["UnderglowCore"]),
         .testTarget(name: "UnderglowCoreTests", dependencies: ["UnderglowCore"]),
     ],
     swiftLanguageModes: [.v5]

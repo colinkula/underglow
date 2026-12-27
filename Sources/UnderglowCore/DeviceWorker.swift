@@ -47,13 +47,13 @@ public enum Slot: Hashable, Sendable { case effect, brightness }
 
 public struct PendingWrites {
     private var order: [Slot] = []
-    private var commands: [Slot: Command] = [:]
+    private var commands: [Slot: [Command]] = [:]
     public init() {}
     public var isEmpty: Bool { order.isEmpty }
-    public mutating func put(_ command: Command, in slot: Slot) {
-        if commands.updateValue(command, forKey: slot) == nil { order.append(slot) }
+    public mutating func put(_ new: [Command], in slot: Slot) {
+        if commands.updateValue(new, forKey: slot) == nil { order.append(slot) }
     }
-    public mutating func next() -> (Slot, Command)? {
+    public mutating func next() -> (Slot, [Command])? {
         guard !order.isEmpty else { return nil }
         let slot = order.removeFirst()
         return (slot, commands.removeValue(forKey: slot)!)
@@ -80,7 +80,7 @@ public final class DeviceWorker: @unchecked Sendable {
     private var transactionID: UInt8 = 0
     private var state = DeviceState()
     private var published: DeviceState?
-    private var confirmed: [Slot: Command] = [:]
+    private var confirmed: [Slot: [Command]] = [:]
 
     public init(label: String, transactionIDs: [UInt8], open: @escaping () -> OpenResult) {
         queue = DispatchQueue(label: "underglow.\(label)", qos: .userInitiated)
@@ -88,9 +88,12 @@ public final class DeviceWorker: @unchecked Sendable {
         self.open = open
     }
 
-    public func write(_ command: Command, in slot: Slot) {
+    public func write(_ command: Command, in slot: Slot) { write([command], in: slot) }
+
+    /// Several commands that make one change, such as a picture's rows. Sent together, in order.
+    public func write(_ commands: [Command], in slot: Slot) {
         lock.withLock {
-            pending.put(command, in: slot)
+            pending.put(commands, in: slot)
             requestedAt[slot] = .now()
         }
         queue.async { self.drainWrites() }
@@ -171,13 +174,13 @@ public final class DeviceWorker: @unchecked Sendable {
     }
 
     private func drainWrites() {
-        while let (slot, command, since) = lock.withLock({ () -> (Slot, Command, DispatchTime)? in
-            guard let (slot, command) = pending.next() else { return nil }
-            return (slot, command, requestedAt[slot] ?? .now())
+        while let (slot, commands, since) = lock.withLock({ () -> (Slot, [Command], DispatchTime)? in
+            guard let (slot, commands) = pending.next() else { return nil }
+            return (slot, commands, requestedAt[slot] ?? .now())
         }) {
-            if confirmed[slot] == command { finish(slot, true, since); continue }
-            let ok = connect() && send(command)?.status == .ok
-            confirmed[slot] = ok ? command : nil
+            if confirmed[slot] == commands { finish(slot, true, since); continue }
+            let ok = connect() && commands.allSatisfy { send($0)?.status == .ok }
+            confirmed[slot] = ok ? commands : nil
             finish(slot, ok, since)
         }
         publish()

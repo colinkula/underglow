@@ -4,6 +4,9 @@ A small Mac menu bar app for the Razer Reclusa Mini 65% keyboard and DeathAdder 
 
 Unofficial. Not affiliated with Razer. No accounts, no telemetry, no network use.
 
+## For other programs
+Other projects can use the lights with the `underglow` command or a private local socket: see [docs/API.md](docs/API.md). It also shows what Claude Code is doing.
+
 ## Build
 Needs macOS 14 or later and the Command Line Tools (no Xcode).
 

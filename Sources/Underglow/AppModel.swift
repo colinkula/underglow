@@ -28,6 +28,16 @@ final class AppModel: ObservableObject {
     @Published var linesPerClick: Int { didSet { defaults.set(linesPerClick, forKey: "linesPerClick"); updateScrolling() } }
     @Published private(set) var scrollingBlocked = false
 
+    /// Programs that have used the lights, and whether they still may.
+    @Published private(set) var apps: [String: Bool] { didSet { defaults.set(apps, forKey: "apps") } }
+    /// Whose lights are showing, if not the person's own.
+    @Published private(set) var borrower: String?
+
+    private var leases = Leases()
+    private var leaseTimer: Timer?
+    private var server: SocketServer?
+    private var previewUntil = Date.distantPast
+    private var requestTimes: [Date] = []
     private let scrollTap = ScrollTap()
     private var permissionTimer: Timer?
     private let defaults = UserDefaults.standard
@@ -50,6 +60,7 @@ final class AppModel: ObservableObject {
 
     init() {
         menuBarStyle = MenuBarStyle(rawValue: defaults.string(forKey: "menuBarStyle") ?? "") ?? .percentages
+        apps = defaults.dictionary(forKey: "apps") as? [String: Bool] ?? [:]
         standardWheel = defaults.bool(forKey: "standardWheel")
         steadyWheel = defaults.bool(forKey: "steadyWheel")
         linesPerClick = defaults.object(forKey: "linesPerClick") as? Int ?? 5
@@ -95,6 +106,7 @@ final class AppModel: ObservableObject {
         refreshLoginItem()
         if !ownsLights { showSavedLook() }
         scan()
+        startServer()
     }
 
     // MARK: Lights
@@ -108,7 +120,13 @@ final class AppModel: ObservableObject {
         let brightnessChanged = next.brightness != look.brightness || lightsWaiting
         look = next
         ownsLights = true
-        sendLook(effect: effectChanged, brightness: brightnessChanged)
+        if borrower != nil {
+            // Show the change for a moment, then hand the lights back.
+            previewUntil = Date().addingTimeInterval(3)
+            updateLights()
+        } else {
+            sendLook(effect: effectChanged, brightness: brightnessChanged)
+        }
         // Dragging a slider changes this many times a second; save once it settles.
         pendingSave?.cancel()
         let save = DispatchWorkItem { [weak self] in
@@ -117,6 +135,94 @@ final class AppModel: ObservableObject {
         }
         pendingSave = save
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: save)
+    }
+
+    /// Everything the keyboard should show right now: a borrower's lights, or the person's own.
+    private func updateLights() {
+        let now = Date()
+        leases.expire(now: now)
+        let previewing = previewUntil > now
+        let top = previewing ? nil : leases.top
+        if let top {
+            keyboardWorker.write(top.commands, in: .effect)
+            if ownsLights { keyboardWorker.write(look.brightnessCommand, in: .brightness) }
+        } else if ownsLights || borrower != nil {
+            keyboardWorker.write(look.effectCommand, in: .effect)
+            if ownsLights { keyboardWorker.write(look.brightnessCommand, in: .brightness) }
+        }
+        let name = leases.top?.app
+        if borrower != name { borrower = name }
+
+        leaseTimer?.invalidate()
+        leaseTimer = nil
+        if let next = [previewing ? previewUntil : nil, leases.nextEnd].compactMap({ $0 }).min() {
+            let timer = Timer(fire: next.addingTimeInterval(0.01), interval: 0, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.updateLights() } }
+            RunLoop.main.add(timer, forMode: .common)
+            leaseTimer = timer
+        }
+    }
+
+    // MARK: Other programs
+
+    private func startServer() {
+        let server = SocketServer { [weak self] request, reply in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { reply(self?.answer(request) ?? Answer(503, ["error": "Underglow is closing."])) }
+            }
+        }
+        do {
+            try server.start()
+            self.server = server
+        } catch { log.error("API didn't start: \(error.localizedDescription, privacy: .public)") }
+    }
+
+    func stopServer() { server?.stop() }
+
+    /// Lights and status only. Nothing here can reach scrolling, saved settings or raw commands.
+    private func answer(_ request: HTTPRequest) -> Answer {
+        let now = Date()
+        requestTimes.removeAll { $0 < now.addingTimeInterval(-1) }
+        guard requestTimes.count < 100 else { return Answer(429, ["error": "Too many requests. Slow down."]) }
+        requestTimes.append(now)
+
+        if request.path == ["v1", "status"] {
+            guard request.method == "GET" else { return Answer(405, ["error": "Use GET."]) }
+            return Answer(200, Status(keyboard: .init(keyboard), mouse: .init(mouse), lights: borrower ?? "you"))
+        }
+        guard request.path.count == 4, request.path[0] == "v1", request.path[1] == "lights" else { return Answer(404, ["error": "There's nothing here. See docs/API.md."]) }
+        let (app, session) = (request.path[2], request.path[3])
+        switch request.method {
+        case "DELETE":
+            leases.remove(app: app, session: session)
+            updateLights()
+            return Answer(200, ["ok": true])
+        case "PUT":
+            guard Leases.isValidName(app) else { return Answer(400, ["error": "Names use letters, numbers, dots, dashes and underscores, up to 64."]) }
+            guard apps[app] ?? true else { return Answer(403, ["error": "\(app) is turned off in Underglow's settings."]) }
+            guard let wanted = try? JSONDecoder().decode(LightRequest.self, from: request.body) else { return Answer(400, ["error": "The body isn't valid. See docs/API.md."]) }
+            do { try leases.put(wanted, app: app, session: session, now: now) } catch let error as APIError {
+                return Answer(error.status, ["error": error.message])
+            } catch { return Answer(500, ["error": "Something went wrong."]) }
+            if apps[app] == nil, apps.count < 50 { apps[app] = true }
+            updateLights()
+            return Answer(200, ["ok": true])
+        default: return Answer(405, ["error": "Use PUT or DELETE."])
+        }
+    }
+
+    func setApp(_ app: String, allowed: Bool) {
+        apps[app] = allowed
+        if !allowed { leases.removeAll(app: app); updateLights() }
+    }
+
+    func forgetApp(_ app: String) {
+        leases.removeAll(app: app)
+        apps[app] = nil
+        updateLights()
+    }
+
+    static func displayName(_ app: String) -> String {
+        app == ClaudeCode.app ? "Claude Code" : app
     }
 
     private func sendLook(effect: Bool = true, brightness: Bool = true) {
@@ -168,7 +274,7 @@ final class AppModel: ObservableObject {
     func scan() {
         lastBatteryRead = Date()
         keyboardWorker.reconnect()
-        sendLook()
+        updateLights()
         mouseWorker.reconnect()
     }
 
@@ -183,7 +289,7 @@ final class AppModel: ObservableObject {
             wasAway = false
             scan()
         } else {
-            if lightsWaiting { sendLook() }
+            if lightsWaiting { updateLights() }
             if Date().timeIntervalSince(lastBatteryRead) > 300 { refreshBatteries() }
         }
     }
@@ -289,10 +395,11 @@ final class AppModel: ObservableObject {
     // MARK: Previews
 
     /// Made-up values for `--snapshots`. Never talks to a device.
-    static func preview(keyboard: DeviceState, mouse: DeviceState, look: Look, waiting: Bool = false, macRazer: Bool = false, scrollingBlocked: Bool = false) -> AppModel {
+    static func preview(keyboard: DeviceState, mouse: DeviceState, look: Look, waiting: Bool = false, macRazer: Bool = false, scrollingBlocked: Bool = false, borrower: String? = nil) -> AppModel {
         let model = AppModel()
         (model.keyboard, model.mouse, model.look) = (keyboard, mouse, look)
         (model.lightsWaiting, model.macRazerRunning, model.scrollingBlocked) = (waiting, macRazer, scrollingBlocked)
+        model.borrower = borrower
         return model
     }
 }
