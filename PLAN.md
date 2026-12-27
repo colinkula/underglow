@@ -2,7 +2,7 @@
 
 A small, Mac-style menu bar app for a Razer Reclusa Mini 65% keyboard and DeathAdder V3 HyperSpeed mouse. It also lets Colin's other projects use the keyboard lights through a simple local API.
 
-**Status:** steps 1 to 4 built and in use, 2026-12-27. Next: delete MacRazer with Colin's OK, then step 5, modes.
+**Status:** steps 1 to 5 built and in use, 2026-12-27; MacRazer is gone. Next: step 6, the keyboard.
 
 ## What matters most
 1. **Smooth:** reacts right away, never stutters, recovers by itself after sleep or a replug.
@@ -55,6 +55,14 @@ Through the app itself: slider drag, 240 writes, 6.6 ms median, 9.0 ms for 95%, 
 | Delay added to scrolling | 1 ms |
 | CPU when idle | under 0.1% |
 
+## Modes
+A mode is a named set of lights and when it turns on: at set times, with certain apps, or only when picked. It starts with Everyday (your usual lights) and Night (dim amber, 10 PM to 7 AM).
+
+- **Auto** picks a mode for the app in front, then for the time, then Everyday.
+- Picking a mode by hand keeps it until Auto is chosen again.
+- Changing the lights in the panel changes the mode that's on, so there's no separate editor.
+- Modes don't change mouse speed yet.
+
 ## Who gets the lights
 1. "Needs you" alerts
 2. Other app requests, newest first
@@ -97,8 +105,8 @@ Each one ends with something usable, tested on the real devices.
 - [x] **1. Core app:** stable signing so permissions survive rebuilds, device workers, batteries, brightness, color, panel, open at login. Detects MacRazer and offers to quit it (two apps can read each other's replies). *Still to check: panel opening time, sleep/wake and replug, login item, low battery alert.*
 - [x] **2. Scrolling:** direction and steady scrolling, mouse only. It changes any ordinary mouse wheel, not just this mouse.
 - [x] **3. API, command, Claude Code lights,** and a finished `docs/API.md`. Per-key lights through the API wait for the key map in 0b.
-- [x] **4. Mouse:** DPI, the DPI button's steps, sleep timer, side buttons. Checked on the mouse except the side buttons, which Colin still has to try. Then delete MacRazer (already closed and not opening at login).
-- [ ] **5. Modes:** Everyday, Night, your own; lights off with the display.
+- [x] **4. Mouse:** DPI, the DPI button's steps, sleep timer, side buttons. Checked on the mouse except the side buttons, which Colin still has to try. MacRazer is deleted.
+- [x] **5. Modes:** Everyday, Night, your own, by time or app; lights off with the display. Still to check: a real display sleep and wake.
 - [ ] **6. Keyboard:** press depth and remapping, then the rest if wanted.
 
 Every step finishes with: tests pass, targets above measured, a security look at anything new, and a UI check in light and dark.
