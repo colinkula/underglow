@@ -14,6 +14,15 @@ final class AppModel: ObservableObject {
     @Published private(set) var keyboard = DeviceState()
     @Published private(set) var mouse = DeviceState()
     @Published private(set) var look = Look()
+    /// Everyday is always first.
+    @Published private(set) var modes: [Mode] = []
+    @Published private(set) var activeMode = Mode.everydayID
+    /// nil is Auto.
+    @Published private(set) var chosenMode: String?
+    @Published var darkWithDisplay: Bool { didSet { defaults.set(darkWithDisplay, forKey: "darkWithDisplay") } }
+    private var frontApp: String?
+    private var modeTimer: Timer?
+    private var displayAsleep = false
     /// The keyboard didn't take the last change, usually because it's asleep. It's sent again later.
     @Published private(set) var lightsWaiting = false
     @Published private(set) var macRazerRunning = false
@@ -80,6 +89,14 @@ final class AppModel: ObservableObject {
         } else {
             ownsLights = false
         }
+        darkWithDisplay = defaults.object(forKey: "darkWithDisplay") as? Bool ?? true
+        if let data = defaults.data(forKey: "modes"), let saved = try? JSONDecoder().decode([Mode].self, from: data), saved.first?.isEveryday == true {
+            modes = saved
+        } else {
+            modes = Mode.starting(with: look)
+        }
+        let chosen = defaults.string(forKey: "chosenMode")
+        chosenMode = modes.contains { $0.id == chosen } ? chosen : nil
         mouseTap = MouseTap { [weak self] button in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -109,8 +126,33 @@ final class AppModel: ObservableObject {
         monitor = USBMonitor { [weak self] in MainActor.assumeIsolated { self?.scanSoon() } }
 
         let center = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
-            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.scanSoon() } }
+        center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.scanSoon() } }
+        center.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.displayAsleep = false
+                self?.updateMode()
+                self?.scanSoon()
+            }
+        }
+        center.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.displayAsleep else { return }
+                self.displayAsleep = true
+                if self.darkWithDisplay { self.keyboardWorker.write(.effect(.off, color: self.look.color), in: .effect) }
+            }
+        }
+        frontApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            let id = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
+            MainActor.assumeIsolated {
+                // Opening Underglow's own settings shouldn't change the mode being set up.
+                guard let self, id != Bundle.main.bundleIdentifier else { return }
+                self.frontApp = id
+                self.updateMode()
+            }
+        }
+        for name in [Notification.Name.NSSystemClockDidChange, .NSSystemTimeZoneDidChange] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.updateMode() } }
         }
         // Not the launch and quit notifications: macOS doesn't send those for menu bar apps.
         appsWatch = NSWorkspace.shared.observe(\.runningApplications) { [weak self] _, _ in
@@ -128,6 +170,7 @@ final class AppModel: ObservableObject {
         checkForMacRazer()
         refreshLoginItem()
         if !ownsLights { showSavedLook() }
+        updateMode()
         scan()
         startServer()
     }
@@ -142,6 +185,7 @@ final class AppModel: ObservableObject {
         let effectChanged = next.effect != look.effect || next.color != look.color || next.speed != look.speed || lightsWaiting
         let brightnessChanged = next.brightness != look.brightness || lightsWaiting
         look = next
+        if let i = modes.firstIndex(where: { $0.id == activeMode }) { modes[i].look = next }
         ownsLights = true
         if borrower != nil {
             // Show the change for a moment, then hand the lights back.
@@ -153,11 +197,63 @@ final class AppModel: ObservableObject {
         // Dragging a slider changes this many times a second; save once it settles.
         pendingSave?.cancel()
         let save = DispatchWorkItem { [weak self] in
-            guard let self, let data = try? JSONEncoder().encode(self.look) else { return }
-            self.defaults.set(data, forKey: "look")
+            self?.saveModes()
         }
         pendingSave = save
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: save)
+    }
+
+    // MARK: Modes
+
+    func chooseMode(_ id: String?) {
+        chosenMode = id
+        defaults.set(id, forKey: "chosenMode")
+        updateMode()
+    }
+
+    func addMode() -> String {
+        let mode = Mode(name: "New Mode", look: look)
+        modes.append(mode)
+        saveModes()
+        return mode.id
+    }
+
+    func changeMode(_ id: String, _ change: (inout Mode) -> Void) {
+        guard let i = modes.firstIndex(where: { $0.id == id }) else { return }
+        change(&modes[i])
+        saveModes()
+        updateMode()
+    }
+
+    func deleteMode(_ id: String) {
+        guard id != Mode.everydayID else { return }
+        modes.removeAll { $0.id == id }
+        saveModes()
+        chooseMode(chosenMode == id ? nil : chosenMode)
+    }
+
+    private func saveModes() {
+        guard !isPreview else { return }
+        if let data = try? JSONEncoder().encode(modes) { defaults.set(data, forKey: "modes") }
+        if let data = try? JSONEncoder().encode(look) { defaults.set(data, forKey: "look") }
+    }
+
+    private func updateMode() {
+        let now = Calendar.current.dateComponents([.hour, .minute, .second], from: Date())
+        let minute = now.hour! * 60 + now.minute!
+        modeTimer?.invalidate()
+        modeTimer = nil
+        if chosenMode == nil, let wait = Mode.untilNextChange(modes, minute: minute) {
+            let timer = Timer(timeInterval: Double(wait * 60 - now.second!) + 0.5, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.updateMode() } }
+            RunLoop.main.add(timer, forMode: .common)
+            modeTimer = timer
+        }
+        guard let mode = modes.first(where: { $0.id == chosenMode }) ?? Mode.automatic(modes, app: frontApp, minute: minute), mode.id != activeMode else { return }
+        activeMode = mode.id
+        look = mode.look
+        ownsLights = true
+        log.notice("mode changed")
+        updateLights()
     }
 
     /// Everything the keyboard should show right now: a borrower's lights, or the person's own.
@@ -166,7 +262,9 @@ final class AppModel: ObservableObject {
         leases.expire(now: now)
         let previewing = previewUntil > now
         let top = previewing ? nil : leases.top
-        if let top {
+        if displayAsleep {
+            // Send nothing: macOS counts it as activity and could wake the display. Waking sends it all.
+        } else if let top {
             keyboardWorker.write(top.commands, in: .effect)
             if ownsLights { keyboardWorker.write(look.brightnessCommand, in: .brightness) }
         } else if ownsLights || borrower != nil {
@@ -268,12 +366,14 @@ final class AppModel: ObservableObject {
                 default: self.look.effect = .solid
                 }
                 if self.look.effect.usesColor { self.look.color = RGB(fromLEDs: reply[6...8]) }
+                self.modes[0].look = self.look
             }
         }
         keyboardWorker.read(.savedBrightness) { [weak self] reply in
             MainActor.assumeIsolated {
                 guard let self, !self.ownsLights, let reply else { return }
                 self.look.brightness = Int((Double(reply[2]) / 2.55).rounded())
+                self.modes[0].look = self.look
             }
         }
     }
@@ -295,6 +395,7 @@ final class AppModel: ObservableObject {
     }
 
     func scan() {
+        guard !displayAsleep else { return } // the display waking scans again
         lastBatteryRead = Date()
         keyboardWorker.reconnect()
         updateLights()
@@ -307,7 +408,7 @@ final class AppModel: ObservableObject {
     private func tick() {
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
         if idle > 600 { wasAway = true }
-        guard idle < 30 else { return }
+        guard idle < 30, !displayAsleep else { return }
         if wasAway {
             wasAway = false
             scan()
@@ -485,6 +586,8 @@ final class AppModel: ObservableObject {
         (model.keyboard, model.mouse, model.look) = (keyboard, mouse, look)
         (model.lightsWaiting, model.macRazerRunning, model.scrollingBlocked) = (waiting, macRazer, scrollingBlocked)
         model.borrower = borrower
+        model.modes = Mode.starting(with: look) + [Mode(name: "Focus", look: look, trigger: .apps(["com.apple.Terminal", "com.microsoft.VSCode"]))]
+        model.chosenMode = nil
         model.apps = ["claude-code": true]
         (model.dpi, model.sleepTime) = (1600, 300)
         var steps = [UInt8](repeating: 0, count: 80)

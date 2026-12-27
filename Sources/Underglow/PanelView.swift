@@ -26,6 +26,17 @@ struct PanelView: View {
                        button: "Quit MacRazer", action: model.quitMacRazer)
             }
             Divider()
+            HStack {
+                Text("Mode")
+                Spacer()
+                Picker("Mode", selection: Binding(get: { model.chosenMode }, set: { model.chooseMode($0) })) {
+                    Text(model.chosenMode == nil ? "Auto (\(model.modes.first { $0.id == model.activeMode }?.name ?? "Everyday"))" : "Auto").tag(String?.none)
+                    Divider()
+                    ForEach(model.modes) { Text($0.name).tag(Optional($0.id)) }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
             LightsView(model: model)
             Divider()
             SpeedView(model: model)

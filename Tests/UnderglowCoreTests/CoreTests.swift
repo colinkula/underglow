@@ -367,6 +367,33 @@ final class Box<T>: @unchecked Sendable { var value: T; init(_ value: T) { self.
     }
 }
 
+@Suite struct ModeTests {
+    let modes = Mode.starting(with: Look()) + [Mode(id: "code", name: "Code", look: Look(), trigger: .apps(["dev.editor"])), Mode(id: "party", name: "Party", look: Look())]
+    func auto(_ hour: Int, _ minute: Int = 0, app: String? = "other") -> String? { Mode.automatic(modes, app: app, minute: hour * 60 + minute)?.id }
+
+    @Test func timesRunPastMidnight() {
+        #expect(auto(21, 59) == "everyday")
+        #expect(auto(22) == "night")
+        #expect(auto(3) == "night")
+        #expect(auto(6, 59) == "night")
+        #expect(auto(7) == "everyday")
+    }
+    @Test func appsGoBeforeTimes() {
+        #expect(auto(23, app: "dev.editor") == "code")
+        #expect(auto(12, app: "dev.editor") == "code")
+        #expect(auto(12, app: nil) == "everyday")
+    }
+    @Test func nextChange() {
+        #expect(Mode.untilNextChange(modes, minute: 21 * 60) == 60)
+        #expect(Mode.untilNextChange(modes, minute: 22 * 60) == 9 * 60)
+        #expect(Mode.untilNextChange(modes, minute: 23 * 60) == 8 * 60)
+        #expect(Mode.untilNextChange([modes[0]], minute: 0) == nil)
+    }
+    @Test func savesAndLoads() throws {
+        #expect(try JSONDecoder().decode([Mode].self, from: JSONEncoder().encode(modes)) == modes)
+    }
+}
+
 /// Throws broken and random input at everything another program can reach. Passing means no crash
 /// and nothing stored that breaks the limits.
 @Suite struct Fuzz {

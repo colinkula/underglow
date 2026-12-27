@@ -40,6 +40,7 @@ if [ "${1:-}" = "--install" ]; then
   ditto "$APP" "$DEST"
   mkdir -p "$HOME/.local/bin"
   ln -sf "$DEST/Contents/Helpers/underglow" "$HOME/.local/bin/underglow"
+  sleep 1 # let macOS notice the old copy is gone, or the new one steps aside for it
   open "$DEST"
   echo "Installed and opened $DEST"
 fi

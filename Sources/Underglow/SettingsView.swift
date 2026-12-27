@@ -3,18 +3,98 @@ import SwiftUI
 import UnderglowCore
 
 struct SettingsView: View {
-    enum Tab: Hashable { case general, mouse, apps }
+    enum Tab: String, CaseIterable { case general = "General", mouse = "Mouse", modes = "Modes", apps = "Apps" }
     @ObservedObject var model: AppModel
     @State var tab: Tab = .general
 
     var body: some View {
-        TabView(selection: $tab) {
-            GeneralSettings(model: model).tabItem { Text("General") }.tag(Tab.general)
-            MouseSettings(model: model).tabItem { Text("Mouse") }.tag(Tab.mouse)
-            AppSettings(model: model).tabItem { Text("Apps") }.tag(Tab.apps)
+        // Not a TabView: on macOS that draws a box whose edge runs behind the tabs.
+        VStack(spacing: 0) {
+            Picker("Section", selection: $tab) { ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .padding(.top, 14)
+                .padding(.bottom, 2)
+            switch tab {
+            case .general: GeneralSettings(model: model)
+            case .mouse: MouseSettings(model: model)
+            case .modes: ModeSettings(model: model)
+            case .apps: AppSettings(model: model)
+            }
         }
-        .padding(.top, 12)
-        .frame(width: 440, height: 560)
+        .scrollContentBackground(.hidden) // one surface, with no edge under the tabs
+        .frame(width: 440, height: 560, alignment: .top)
+    }
+}
+
+private struct ModeSettings: View {
+    @ObservedObject var model: AppModel
+    private enum Kind: String, CaseIterable { case byHand = "Only when I pick it", times = "At set times", apps = "With certain apps" }
+
+    var body: some View {
+        Form {
+            Section {
+                Text("Auto picks a mode for the app in front, then for the time of day, and otherwise uses Everyday. To change a mode's lights, pick it in the menu bar panel and set them there.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            ForEach(model.modes) { mode in
+                if mode.isEveryday {
+                    Section { LabeledContent("Everyday") { Text("When nothing else applies") } }
+                } else {
+                    Section {
+                        TextField("Name", text: Binding(get: { mode.name }, set: { new in model.changeMode(mode.id) { $0.name = String(new.prefix(24)) } }))
+                        Picker("Turns on", selection: Binding(get: { kind(mode) }, set: { new in model.changeMode(mode.id) { $0.trigger = trigger(new) } })) {
+                            ForEach(Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }
+                        details(mode)
+                        Button("Delete Mode", role: .destructive) { model.deleteMode(mode.id) }.controlSize(.small)
+                    }
+                }
+            }
+            Section { Button("Add Mode") { _ = model.addMode() } }
+        }
+        .formStyle(.grouped)
+    }
+
+    @ViewBuilder private func details(_ mode: Mode) -> some View {
+        switch mode.trigger {
+        case .byHand: EmptyView()
+        case .times(let start, let end):
+            DatePicker("From", selection: time(start) { new in model.changeMode(mode.id) { $0.trigger = .times(start: new, end: end) } }, displayedComponents: .hourAndMinute)
+            DatePicker("Until", selection: time(end) { new in model.changeMode(mode.id) { $0.trigger = .times(start: start, end: new) } }, displayedComponents: .hourAndMinute)
+        case .apps(let apps):
+            ForEach(apps, id: \.self) { app in
+                LabeledContent(Self.appName(app)) {
+                    Button("Remove") { model.changeMode(mode.id) { $0.trigger = .apps(apps.filter { $0 != app }) } }.controlSize(.small)
+                }
+            }
+            Menu("Add App") {
+                ForEach(Self.openApps(except: apps), id: \.self) { app in
+                    Button(Self.appName(app)) { model.changeMode(mode.id) { $0.trigger = .apps(apps + [app]) } }
+                }
+            }
+            .fixedSize()
+        }
+    }
+
+    private func kind(_ mode: Mode) -> Kind {
+        switch mode.trigger { case .byHand: return .byHand; case .times: return .times; case .apps: return .apps }
+    }
+    private func trigger(_ kind: Kind) -> Mode.Trigger {
+        switch kind { case .byHand: return .byHand; case .times: return .times(start: 22 * 60, end: 7 * 60); case .apps: return .apps([]) }
+    }
+    private func time(_ minutes: Int, set: @escaping (Int) -> Void) -> Binding<Date> {
+        let calendar = Calendar.current
+        return Binding(get: { calendar.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: Date()) ?? Date() },
+                       set: { let c = calendar.dateComponents([.hour, .minute], from: $0); set(c.hour! * 60 + c.minute!) })
+    }
+    private static func appName(_ id: String) -> String {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") } ?? id
+    }
+    private static func openApps(except: [String]) -> [String] {
+        Set(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.compactMap(\.bundleIdentifier))
+            .subtracting(except).sorted { appName($0).localizedCaseInsensitiveCompare(appName($1)) == .orderedAscending }
     }
 }
 
@@ -32,6 +112,7 @@ private struct GeneralSettings: View {
                 Text("Off").tag(0)
                 ForEach([10, 15, 20, 30], id: \.self) { Text("At \($0)%").tag($0) }
             }
+            Toggle("Keyboard lights off when the display sleeps", isOn: $model.darkWithDisplay)
         }
         .formStyle(.grouped)
     }
