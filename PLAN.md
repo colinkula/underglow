@@ -1,86 +1,94 @@
-# Underglow (working name): plan
+# Underglow: plan
 
-A small, Mac-style menu bar app that controls a Razer Reclusa Mini 65% keyboard and a DeathAdder V3 HyperSpeed mouse, and lets Colin's other projects use the keyboard lights through a simple local API.
+A small, Mac-style menu bar app for a Razer Reclusa Mini 65% keyboard and DeathAdder V3 HyperSpeed mouse. It also lets Colin's other projects use the keyboard lights through a simple local API.
 
-**Status:** draft, waiting for Colin's OK. No app code yet.
+**Status:** plan revised 2026-12-27 after a second review and a hardware light test. No app code yet.
+
+## What matters most
+1. **Smooth:** reacts right away, never stutters, recovers by itself after sleep or a replug.
+2. **Simple:** the panel has only what's used weekly. Everything else is in Settings with good defaults.
+3. **Safe:** no accounts, no telemetry, never sees typing, never touches firmware.
 
 ## Decisions
-- For Colin first; open source on GitHub.
-- Native Swift/SwiftUI, plain Mac look, light and dark. No gamer styling.
-- Automatic modes, with manual control always available.
-- License: GPL-3.0-or-later. This lets us reuse code from MacRazer (GPL-2.0-or-later) and huntsman-for-mac (GPL-3.0-or-later), with credit.
-- Builds with the Command Line Tools and the macOS 26 SDK (no Xcode on this Mac).
-- No accounts, no telemetry.
+- For Colin first; open source on GitHub, GPL-3.0-or-later (lets us reuse MacRazer and huntsman-for-mac code, with credit).
+- Native Swift/SwiftUI, plain Mac look, light and dark. Built with the Command Line Tools and the macOS 26 SDK.
+- One app process owns the devices. The panel, the command and other projects all ask it.
 
-## The app
+## Features
+| Area | Included | Later, if wanted |
+| --- | --- | --- |
+| Batteries | both levels in the menu bar, low alerts | time remaining, "charge tonight" |
+| Scrolling | mouse-only direction, **steady scrolling** (same distance per wheel click) | per-app speed |
+| Lights | color, brightness, effects, per-key, off when the display sleeps | album colors from Disc Music |
+| Claude Code | working / needs you / done | click to jump to that session |
+| API | lights, progress bar, status; `underglow run -- <command>` shows progress, then green or red | |
+| Mouse | DPI, DPI presets, sleep timer, side buttons | per-app DPI |
+| Modes | Everyday, Night, your own; automatic or manual | |
+| Keyboard | press depth, key remapping | Rapid Trigger, Snap Tap, the dial, onboard profiles |
+
+Cut: typing stats (would need to watch keystrokes). Focus is no longer a default mode: with Terminal and editors as the trigger it would nearly always be on.
+
+## What the screen looks like
 1. **Menu bar:** both battery levels.
-2. **Panel (click):** batteries, current mode, DPI, brightness, color.
-3. **Settings window:** Modes, Keyboard (a picture; click a key), Mouse, Connected apps.
+2. **Panel:** batteries, mode (Auto or a choice), brightness, color, DPI.
+3. **Settings:** Mouse, Keyboard (a picture; click a key), Modes, Connected apps.
 
-Rule for staying minimal: a control goes in the panel only if it's used weekly. Everything else goes in Settings, with good defaults.
+Permissions are asked for only when a feature needs them, with one plain sentence about why.
 
-## Modes
-A mode is a named set of lighting, DPI and (later) key press depth. Starting set, all editable:
+## Smoothness
+Measured 2026-12-27 on the dongle, in temporary memory: one color 7 ms (median), one full per-key frame 12 ms (median, 26 ms worst), about 80 frames a second, no failures in 2,405 row writes. These are command replies; Colin still has to confirm what the keys showed.
 
-| Mode | Turns on | Lighting | DPI |
-| --- | --- | --- | --- |
-| Everyday | default | soft white, medium | unchanged |
-| Focus | chosen apps (Terminal, editors) | dim warm white | unchanged |
-| Night | after a set time | very dim amber | unchanged |
+- One worker per device, never on the main thread. Newest value wins; old queued ones are dropped.
+- The screen updates at once, confirms in the background, and goes back with a quiet message if it failed.
+- User actions go before battery checks.
+- Wake and replug: react to the device arriving, reopen, then apply the current look once.
+- Animate at 30 frames a second at most, and only while something is moving. Prefer the keyboard's own effects to save battery.
 
-Picking a mode by hand pauses automatic switching until "Auto" is chosen again.
-
-## API for other projects
-One local service, two ways in: a command (`underglow`) and HTTP on this Mac only (127.0.0.1).
-
-```sh
-underglow light --color orange --effect breathe --for 30s
-underglow keys W A S D --color blue
-underglow progress 60
-underglow clear
-underglow status --json
-```
-
-| HTTP | Does |
+| Measure (95% of the time) | Target |
 | --- | --- |
-| `GET /v1/status` | batteries, connection, current mode |
-| `PUT /v1/lights/{app}` | set lights for one app: whole board, chosen keys, or progress bar |
-| `DELETE /v1/lights/{app}` | give the lights back |
-| `POST /v1/mode` | switch mode |
+| Panel opens | 100 ms |
+| Command returns | 50 ms |
+| Request to light change | 50 ms |
+| Lights back after wake or replug, once the keyboard answers | 2 s |
+| Delay added to scrolling | 1 ms |
+| CPU when idle | under 0.1% |
 
-- **Borrowed, not owned:** each request has a priority and an expiry. When it ends, or the app crashes, the lights return to the current mode.
-- **Who wins:** needs-attention alerts, then low battery, then app requests, then the mode.
-- **Safe by default:** each app gets its own token, so a random website can't use the API. The API can't see typing or change key mappings, press depth or onboard profiles.
+## Who gets the lights
+1. "Needs you" alerts
+2. Other app requests, newest first
+3. The current mode
 
-### First two users of the API
-- **Claude Code lights** (through its hooks): slow blue while working, amber when it needs you, brief green when done. Several sessions: "needs you" wins.
-- **One of Colin's own projects** (to choose), to prove it's easy.
+- Low battery flashes briefly, then stays in the menu bar only.
+- Requests belong to an app **and session**, and expire. A crashed app can't keep the lights.
+- Several Claude sessions: "needs you" wins, then "working", then "done".
 
-## Build order
-Each step ends with something usable, tested on the real devices.
+## Security
+| Risk | Defence |
+| --- | --- |
+| Websites calling the API | No network port. A Unix socket in a folder only this user can open; browsers can't reach it |
+| Another program on this Mac misusing it | The API only does lights, status and modes. No raw commands, press depth, remapping or profiles |
+| Floods or bad input | Limits on size, rate, number of requests and how long they last; strict checks |
+| The scroll feature seeing too much | It receives scroll events and chosen mouse buttons only, never the keyboard; nothing is logged; on any fault, scrolling goes back to normal |
+| Damaging the keyboard | Allowlist of commands; temporary memory first; saved profiles need Colin's OK; no firmware |
 
-0. **Hardware check:** set one color, one key's color and brightness over the dongle, then restore them. Measure how fast lights can update and the battery cost. This decides whether animations are practical.
-1. **Core app:** batteries, low-battery alerts, panel, brightness, color, open at login.
-2. **API and command**, then Claude Code lights.
-3. **Mouse:** DPI, DPI presets, sleep timer, side button shortcuts.
-4. **Modes:** by app and by time.
-5. **Switches:** press depth, Rapid Trigger, Snap Tap.
-6. **Digging:** key remapping, the dial, onboard profiles.
-7. **Extras:** typing stats (counts only, opt-in, kept on this Mac).
+## Steps
+Each one ends with something usable, tested on the real devices.
 
-Replace MacRazer once step 3 works; until then only one of the two apps should run at a time.
+- [x] **0a. Light test:** colors and per-key frames accepted in temporary memory; the saved effect was unchanged.
+- [ ] **0b. Rest of the hardware check:** Colin confirms the colors were visible; find the row/column of each key; unplug/sleep behaviour; battery cost of animation.
+- [ ] **1. Core app:** stable signing so permissions survive rebuilds, device workers, batteries, brightness, color, panel, open at login. Detects MacRazer and offers to quit it (two apps can read each other's replies).
+- [ ] **2. Scrolling:** direction and steady scrolling, mouse only.
+- [ ] **3. API, command, Claude Code lights,** and a finished `docs/API.md`.
+- [ ] **4. Mouse:** DPI, presets, sleep timer, side buttons. Then retire MacRazer.
+- [ ] **5. Modes:** Everyday, Night, your own; lights off with the display.
+- [ ] **6. Keyboard:** press depth and remapping, then the rest if wanted.
 
-## Hardware safety
-- Only commands on an allowlist, each proven by a read before any write.
-- Save the current value before the first write; read back after.
-- Switch settings go to temporary memory (profile 0) first. Onboard profiles 1-5 are off limits until step 6 and need Colin's OK.
-- Never touch firmware.
+Every step finishes with: tests pass, targets above measured, a security look at anything new, and a UI check in light and dark.
 
 ## Known and unknown
-- **Known (read from the keyboard, 2026-12-27):** battery, charging, brightness, effect, sleep timer, polling rate, active profile, per-key press depth.
-- **Unknown:** every keyboard write; the press depth scale (raw 76 is 1.2 mm on a Huntsman V3 Pro, but Razer quotes a 2.0 mm default here); whether the keyboard answers the same way over cable or Bluetooth.
-- **Mouse:** no lights; 1,000 Hz maximum on its included dongle; needs macOS Input Monitoring permission.
+- **Known:** battery, charging, brightness, effect, sleep timer, polling rate, active profile and per-key press depth can be read; colors and per-key frames can be written.
+- **Unknown:** press depth writes and scale (raw 76 is 1.2 mm on a Huntsman V3 Pro, but Razer quotes a 2.0 mm default here); behaviour over cable or Bluetooth; how well steady scrolling works in every app.
+- **Mouse:** no lights; 1,000 Hz maximum on its included dongle.
 
-## Open questions
-1. Name.
-2. Which project should be the first to use the API?
+## Open question
+Which of Colin's projects uses the lights first? Suggested: Disc Music, with album colors.
