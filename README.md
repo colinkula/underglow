@@ -8,7 +8,7 @@ Unofficial. Not affiliated with Razer. No accounts, no telemetry, no network use
 Needs macOS 14 or later and the Command Line Tools (no Xcode).
 
 ```sh
-scripts/setup-signing.sh        # once: a local signing certificate in its own keychain
+scripts/setup-signing.sh        # once: a local signing certificate, locked in its own keychain
 scripts/build-app.sh --install  # build, install to ~/Applications, open
 scripts/test.sh                 # tests, no hardware needed
 ```
@@ -16,8 +16,9 @@ scripts/test.sh                 # tests, no hardware needed
 With the keyboard connected, `~/Applications/Underglow.app/Contents/MacOS/Underglow --check` tests it for real and puts its lighting back. `--snapshots <folder>` draws the windows with made-up values.
 
 ## Good to know
+- Each build asks for your Mac password to unlock the signing key. Click **Allow**, not Always Allow: anything that can use that key could pass itself off as Underglow and get its permissions.
 - The mouse needs **Input Monitoring** (System Settings › Privacy & Security). macOS requires it to talk to a mouse. Underglow doesn't read typing.
-- The scrolling options need **Accessibility**, and only if you turn them on. Underglow receives scroll events only, not keys or clicks.
+- The scrolling options need **System & App Protection Override** (called Accessibility before macOS 27.3), and only if you turn them on. That permission is broad: macOS has no narrower one for changing scroll events. Underglow receives scroll events only, not keys or clicks.
 - Lighting goes to the keyboard's temporary memory. Its saved lighting is never changed.
 - Every command it can send is listed in `Sources/UnderglowCore/Report.swift`. Nothing can write firmware or saved profiles.
 

@@ -39,8 +39,8 @@ struct SettingsView: View {
                     LabeledContent {
                         Button("Allow…", action: model.allowScrolling)
                     } label: {
-                        Text("Needs Accessibility")
-                        Text("macOS requires it to change scrolling. Underglow only receives scroll events, not keys or clicks.")
+                        Text("Needs your permission")
+                        Text("Allow Underglow under System & App Protection Override (Accessibility before macOS 27.3). It only uses this for scrolling, not keys or clicks.")
                     }
                 }
             }

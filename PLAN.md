@@ -69,6 +69,7 @@ Through the app itself: slider drag, 240 writes, 6.6 ms median, 9.0 ms for 95%, 
 | --- | --- |
 | Websites calling the API | No network port. A Unix socket in a folder only this user can open; browsers can't reach it |
 | Another program on this Mac misusing it | The API only does lights, status and modes. No raw commands, press depth, remapping or profiles |
+| Another program posing as Underglow to get its permissions | The signing key is locked; its password is in the login keychain and macOS asks Colin each time it's used. The hardened runtime blocks code injection |
 | Floods or bad input | Limits on size, rate, number of requests and how long they last; strict checks |
 | The scroll feature seeing too much | It receives scroll events and chosen mouse buttons only, never the keyboard; nothing is logged; on any fault, scrolling goes back to normal |
 | Damaging the keyboard | Allowlist of commands; temporary memory first; saved profiles need Colin's OK; no firmware |
