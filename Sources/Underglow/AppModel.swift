@@ -14,7 +14,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var keyboard = DeviceState()
     @Published private(set) var mouse = DeviceState()
     @Published private(set) var look = Look()
-    @Published private(set) var keyMap = KeyMap()
+    @Published private(set) var keyMap = KeyMap.reclusaMini65
     @Published private(set) var exercise: KeyExercise?
     @Published private(set) var exerciseNote: String?
     /// Everyday is always first.

@@ -17,6 +17,15 @@ public enum Keys {
 /// Where each key's light is: its name, and its place counting along the rows.
 public struct KeyMap: Codable, Equatable, Sendable {
     public var places: [String: Int]
+    /// Read off a real Reclusa Mini 65% (US) with the exercise. \\ really is wired in the row below its key.
+    public static let reclusaMini65 = KeyMap([
+        "esc": 0, "1": 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9, "0": 10, "-": 11, "=": 12, "backspace": 14,
+        "tab": 16, "q": 17, "w": 18, "e": 19, "r": 20, "t": 21, "y": 22, "u": 23, "i": 24, "o": 25, "p": 26, "[": 27, "]": 28, "delete": 31,
+        "caps": 32, "a": 34, "s": 35, "d": 36, "f": 37, "g": 38, "h": 39, "j": 40, "k": 41, "l": 42, ";": 43, "'": 44, "\\": 45, "enter": 46, "page-up": 47,
+        "shift": 48, "z": 50, "x": 51, "c": 52, "v": 53, "b": 54, "n": 55, "m": 56, ",": 57, ".": 58, "/": 59, "right-shift": 61, "up": 62, "page-down": 63,
+        "control": 64, "command": 65, "option": 66, "space": 70, "right-option": 74, "fn": 75, "right-control": 76, "left": 77, "down": 78, "right": 79,
+    ])
+
     public init(_ places: [String: Int] = [:]) { self.places = places.filter { (0..<Command.rows * Command.columns).contains($0.value) } }
 }
 

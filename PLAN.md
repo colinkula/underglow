@@ -107,14 +107,15 @@ Each one ends with something usable, tested on the real devices.
 - [x] **3. API, command, Claude Code lights,** and a finished `docs/API.md`. Per-key lights through the API wait for the key map in 0b.
 - [x] **4. Mouse:** DPI, the DPI button's steps, sleep timer, side buttons. Checked on the mouse except the side buttons, which Colin still has to try. MacRazer is deleted.
 - [x] **5. Modes:** Everyday, Night, your own, by time or app; lights off with the display. Still to check: a real display sleep and wake.
-- [ ] **6a. Key positions:** exercise and `underglow keys` built; waiting for Colin to press the keys.
+- [x] **6a. Key positions:** all 67 keys mapped with Colin and built in as the default; `underglow keys` works.
 - [ ] **6b. Keyboard:** press depth and remapping, then the rest if wanted.
 
 Every step finishes with: tests pass, targets above measured, a security look at anything new, and a UI check in light and dark.
 
 ## Known and unknown
 - **Known:** battery, charging, brightness, effect, sleep timer, polling rate, active profile and per-key press depth can be read; colors and per-key frames can be written.
-- **Unknown:** press depth writes and scale (raw 76 is 1.2 mm on a Huntsman V3 Pro, but Razer quotes a 2.0 mm default here); behaviour over cable or Bluetooth; how well steady scrolling works in every app.
+- **Press depth:** can be changed per key in temporary memory (tested on W, then restored; the saved profile didn't change).
+- **Unknown:** the press depth scale (raw 76 is 1.2 mm on a Huntsman V3 Pro, but Razer quotes a 2.0 mm default here); behaviour over cable or Bluetooth; how well steady scrolling works in every app.
 - **Mouse:** speed, button steps and sleep time are saved on the mouse, as Razer's software does; no lights; 1,000 Hz maximum on its included dongle.
 
 ## Scroll direction
