@@ -1,6 +1,6 @@
 # Underglow
 
-A small Mac menu bar app for the Razer Reclusa Mini 65% keyboard and DeathAdder V3 HyperSpeed mouse: battery levels and keyboard lights. Early version; see [PLAN.md](PLAN.md) for what's next.
+A small Mac menu bar app for the Razer Reclusa Mini 65% keyboard and DeathAdder V3 HyperSpeed mouse: battery levels, keyboard lights and better mouse wheel scrolling. Early version; see [PLAN.md](PLAN.md) for what's next.
 
 Unofficial. Not affiliated with Razer. No accounts, no telemetry, no network use.
 
@@ -17,6 +17,7 @@ With the keyboard connected, `~/Applications/Underglow.app/Contents/MacOS/Underg
 
 ## Good to know
 - The mouse needs **Input Monitoring** (System Settings › Privacy & Security). macOS requires it to talk to a mouse. Underglow doesn't read typing.
+- The scrolling options need **Accessibility**, and only if you turn them on. Underglow receives scroll events only, not keys or clicks.
 - Lighting goes to the keyboard's temporary memory. Its saved lighting is never changed.
 - Every command it can send is listed in `Sources/UnderglowCore/Report.swift`. Nothing can write firmware or saved profiles.
 

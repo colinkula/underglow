@@ -18,6 +18,32 @@ struct SettingsView: View {
                     ForEach([10, 15, 20, 30], id: \.self) { Text("At \($0)%").tag($0) }
                 }
             }
+            Section("Mouse wheel") {
+                Toggle(isOn: $model.standardWheel) {
+                    Text("Standard direction")
+                    Text("Roll toward you to move down the page. Your trackpad stays the same.")
+                }
+                Toggle(isOn: $model.steadyWheel) {
+                    Text("Steady scrolling")
+                    Text("Every wheel click moves the same distance.")
+                }
+                // Dimmed rather than hidden, so the window doesn't jump.
+                LabeledContent("Distance") {
+                    Slider(value: Binding(get: { Double(model.linesPerClick) }, set: { model.linesPerClick = Int($0.rounded()) }), in: 1...15) {
+                        EmptyView()
+                    } minimumValueLabel: { Text("Short") } maximumValueLabel: { Text("Long") }
+                    .accessibilityLabel("Distance per wheel click")
+                }
+                .disabled(!model.steadyWheel)
+                if model.scrollingBlocked {
+                    LabeledContent {
+                        Button("Allow…", action: model.allowScrolling)
+                    } label: {
+                        Text("Needs Accessibility")
+                        Text("macOS requires it to change scrolling. Underglow only receives scroll events, not keys or clicks.")
+                    }
+                }
+            }
             if model.mouse.connection == .needsPermission {
                 Section {
                     LabeledContent {

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import UnderglowCore
@@ -174,5 +175,47 @@ final class Box<T>: @unchecked Sendable { var value: T; init(_ value: T) { self.
         var alert = LowBatteryAlert()
         let warned = alert.shouldWarn(Battery(percent: 1, isCharging: false), threshold: 0)
         #expect(!warned)
+    }
+}
+
+@Suite struct Scrolling {
+    func wheel(_ lines: Int32, trackpad: Bool = false) -> CGEvent {
+        CGEvent(scrollWheelEvent2Source: nil, units: trackpad ? .pixel : .line, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0)!
+    }
+    func values(_ e: CGEvent) -> [Double] {
+        [Double(e.getIntegerValueField(.scrollWheelEventDeltaAxis1)), Double(e.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)),
+         e.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1)]
+    }
+
+    @Test func flipReversesEveryValue() {
+        let event = wheel(3), before = values(event)
+        ScrollRule(flip: true).apply(to: event)
+        #expect(values(event) == before.map { -$0 })
+        #expect(before[0] == 3)
+    }
+
+    @Test func steadyIgnoresSpeed() {
+        for lines in [1, 2, 9, 40] as [Int32] {
+            let down = wheel(-lines), up = wheel(lines)
+            ScrollRule(linesPerClick: 5).apply(to: down)
+            ScrollRule(flip: true, linesPerClick: 5).apply(to: up)
+            #expect(values(down) == [-5, -50, -5])
+            #expect(values(up) == [-5, -50, -5])
+        }
+    }
+
+    @Test func trackpadIsUntouched() {
+        let event = wheel(37, trackpad: true), before = values(event)
+        ScrollRule(flip: true, linesPerClick: 5).apply(to: event)
+        #expect(values(event) == before)
+    }
+
+    @Test func isFarFasterThanItsTarget() {
+        let event = wheel(3), rule = ScrollRule(flip: true, linesPerClick: 5)
+        let start = DispatchTime.now()
+        for _ in 0..<10_000 { rule.apply(to: event) }
+        let each = Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e6 / 10_000
+        print("scroll rule: \(each * 1000) microseconds each")
+        #expect(each < 0.1) // the target is 1 ms
     }
 }

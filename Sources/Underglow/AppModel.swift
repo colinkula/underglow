@@ -22,6 +22,14 @@ final class AppModel: ObservableObject {
     @Published var menuBarStyle: MenuBarStyle { didSet { defaults.set(menuBarStyle.rawValue, forKey: "menuBarStyle") } }
     @Published var alertThreshold: Int { didSet { defaults.set(alertThreshold, forKey: "alertThreshold") } }
 
+    /// Rolling the wheel toward you moves down the page, even with macOS's Natural scrolling on.
+    @Published var standardWheel: Bool { didSet { defaults.set(standardWheel, forKey: "standardWheel"); wheelSettingChanged(turnedOn: standardWheel) } }
+    @Published var steadyWheel: Bool { didSet { defaults.set(steadyWheel, forKey: "steadyWheel"); wheelSettingChanged(turnedOn: steadyWheel) } }
+    @Published var linesPerClick: Int { didSet { defaults.set(linesPerClick, forKey: "linesPerClick"); updateScrolling() } }
+    @Published private(set) var scrollingBlocked = false
+
+    private let scrollTap = ScrollTap()
+    private var permissionTimer: Timer?
     private let defaults = UserDefaults.standard
     private let log = Logger(subsystem: "local.underglow", category: "app")
     private let keyboardWorker = AppModel.makeKeyboardWorker()
@@ -42,6 +50,9 @@ final class AppModel: ObservableObject {
 
     init() {
         menuBarStyle = MenuBarStyle(rawValue: defaults.string(forKey: "menuBarStyle") ?? "") ?? .percentages
+        standardWheel = defaults.bool(forKey: "standardWheel")
+        steadyWheel = defaults.bool(forKey: "steadyWheel")
+        linesPerClick = defaults.object(forKey: "linesPerClick") as? Int ?? 5
         alertThreshold = defaults.object(forKey: "alertThreshold") as? Int ?? 15
         if let data = defaults.data(forKey: "look"), let saved = try? JSONDecoder().decode(Look.self, from: data) {
             look = saved
@@ -76,6 +87,10 @@ final class AppModel: ObservableObject {
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
 
+        DistributedNotificationCenter.default().addObserver(forName: .init("SwipeScrollDirectionDidChangeNotification"), object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateScrolling() }
+        }
+        updateScrolling()
         checkForMacRazer()
         refreshLoginItem()
         if !ownsLights { showSavedLook() }
@@ -196,6 +211,39 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: Scrolling
+
+    private func wheelSettingChanged(turnedOn: Bool) {
+        if turnedOn, !AXIsProcessTrusted() { allowScrolling() }
+        updateScrolling()
+    }
+
+    func allowScrolling() {
+        // macOS shows its own question the first time only.
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        if !AXIsProcessTrustedWithOptions(options) {
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+        }
+    }
+
+    private func updateScrolling() {
+        CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
+        let natural = CFPreferencesCopyAppValue("com.apple.swipescrolldirection" as CFString, kCFPreferencesAnyApplication) as? Bool ?? true
+        let rule = ScrollRule(flip: standardWheel && natural, linesPerClick: steadyWheel ? linesPerClick : nil)
+        let working = rule.doesNothing || AXIsProcessTrusted()
+        scrollingBlocked = !(scrollTap.set(working ? rule : ScrollRule()) && working)
+        log.notice("scrolling flip=\(rule.flip) lines=\(rule.linesPerClick ?? 0) blocked=\(self.scrollingBlocked)")
+        // macOS doesn't say when Accessibility is allowed, so look once a second, only while waiting.
+        if !scrollingBlocked {
+            permissionTimer?.invalidate()
+            permissionTimer = nil
+        } else if permissionTimer == nil {
+            permissionTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { if AXIsProcessTrusted() { self?.updateScrolling() } }
+            }
+        }
+    }
+
     // MARK: Permission, MacRazer, login
 
     func allowMouse() {
@@ -241,10 +289,10 @@ final class AppModel: ObservableObject {
     // MARK: Previews
 
     /// Made-up values for `--snapshots`. Never talks to a device.
-    static func preview(keyboard: DeviceState, mouse: DeviceState, look: Look, waiting: Bool = false, macRazer: Bool = false) -> AppModel {
+    static func preview(keyboard: DeviceState, mouse: DeviceState, look: Look, waiting: Bool = false, macRazer: Bool = false, scrollingBlocked: Bool = false) -> AppModel {
         let model = AppModel()
         (model.keyboard, model.mouse, model.look) = (keyboard, mouse, look)
-        (model.lightsWaiting, model.macRazerRunning) = (waiting, macRazer)
+        (model.lightsWaiting, model.macRazerRunning, model.scrollingBlocked) = (waiting, macRazer, scrollingBlocked)
         return model
     }
 }

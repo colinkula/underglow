@@ -2,7 +2,7 @@
 
 A small, Mac-style menu bar app for a Razer Reclusa Mini 65% keyboard and DeathAdder V3 HyperSpeed mouse. It also lets Colin's other projects use the keyboard lights through a simple local API.
 
-**Status:** step 1 built and in use since 2026-12-27. Next: step 2, scrolling.
+**Status:** step 1 built and in use since 2026-12-27. Step 2 (scrolling) is built; waiting for Colin to turn it on and try it.
 
 ## What matters most
 1. **Smooth:** reacts right away, never stutters, recovers by itself after sleep or a replug.
@@ -79,7 +79,7 @@ Each one ends with something usable, tested on the real devices.
 - [x] **0a. Light test:** colors and per-key frames accepted in temporary memory; the saved effect was unchanged.
 - [ ] **0b. Rest of the hardware check:** find the row/column of each key; unplug/sleep behaviour; battery cost of animation.
 - [ ] **1. Core app:** stable signing so permissions survive rebuilds, device workers, batteries, brightness, color, panel, open at login. Detects MacRazer and offers to quit it (two apps can read each other's replies). *Built. Still to check: mouse battery, panel opening time, sleep/wake and replug, login item, low battery alert.*
-- [ ] **2. Scrolling:** direction and steady scrolling, mouse only.
+- [ ] **2. Scrolling:** direction and steady scrolling, mouse only. *Built. Still to check: how it feels in VS Code, a browser and Finder.* It changes any ordinary mouse wheel, not just this mouse.
 - [ ] **3. API, command, Claude Code lights,** and a finished `docs/API.md`.
 - [ ] **4. Mouse:** DPI, presets, sleep timer, side buttons. Then delete MacRazer (already closed and not opening at login).
 - [ ] **5. Modes:** Everyday, Night, your own; lights off with the display.
