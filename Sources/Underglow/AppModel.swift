@@ -1,0 +1,249 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import AppKit
+import IOKit.hid
+import ServiceManagement
+import UnderglowCore
+import UserNotifications
+import os
+
+struct Look: Codable, Equatable {
+    var effect: Effect = .solid
+    var color = RGB(255, 255, 255)
+    var brightness = 100
+}
+
+enum MenuBarStyle: String, CaseIterable { case percentages, icon }
+
+/// What the app shows and wants. The screen changes at once; the workers catch up in the background.
+@MainActor
+final class AppModel: ObservableObject {
+    @Published private(set) var keyboard = DeviceState()
+    @Published private(set) var mouse = DeviceState()
+    @Published private(set) var look = Look()
+    /// The keyboard didn't take the last change, usually because it's asleep. It's sent again later.
+    @Published private(set) var lightsWaiting = false
+    @Published private(set) var macRazerRunning = false
+    @Published private(set) var opensAtLogin = false
+    @Published private(set) var loginNote: String?
+    @Published var menuBarStyle: MenuBarStyle { didSet { defaults.set(menuBarStyle.rawValue, forKey: "menuBarStyle") } }
+    @Published var alertThreshold: Int { didSet { defaults.set(alertThreshold, forKey: "alertThreshold") } }
+
+    private let defaults = UserDefaults.standard
+    private let log = Logger(subsystem: "local.underglow", category: "app")
+    private let keyboardWorker = AppModel.makeKeyboardWorker()
+    private let mouseWorker = DeviceWorker(label: "mouse", transactionIDs: [0x1F]) {
+        RazerUSB.open { pid, name in pid == 0x00C5 || pid == 0x00C4 || name.hasPrefix("Razer DeathAdder V3 HyperSpeed") }
+    }
+    private var monitor: USBMonitor?
+    private var timer: Timer?
+    private var pendingScan: DispatchWorkItem?
+    private var pendingSave: DispatchWorkItem?
+    private var lastBatteryRead = Date.distantPast
+    private var wasAway = false
+    private var keyboardAlert = LowBatteryAlert()
+    private var mouseAlert = LowBatteryAlert()
+    /// Until a light is changed here, the keyboard keeps whatever it already shows.
+    private var ownsLights: Bool
+
+    init() {
+        menuBarStyle = MenuBarStyle(rawValue: defaults.string(forKey: "menuBarStyle") ?? "") ?? .percentages
+        alertThreshold = defaults.object(forKey: "alertThreshold") as? Int ?? 15
+        if let data = defaults.data(forKey: "look"), let saved = try? JSONDecoder().decode(Look.self, from: data) {
+            look = saved
+            ownsLights = true
+        } else {
+            ownsLights = false
+        }
+    }
+
+    func start() {
+        keyboardWorker.onState = { [weak self] state in MainActor.assumeIsolated { self?.keyboardChanged(state) } }
+        mouseWorker.onState = { [weak self] state in MainActor.assumeIsolated { self?.mouseChanged(state) } }
+        keyboardWorker.onWrite = { [weak self] slot, ok, ms in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.log.info("light \(String(describing: slot), privacy: .public) ok=\(ok) \(ms, format: .fixed(precision: 1)) ms")
+                if self.lightsWaiting == ok { self.lightsWaiting = !ok }
+            }
+        }
+        monitor = USBMonitor { [weak self] in MainActor.assumeIsolated { self?.scanSoon() } }
+
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.scanSoon() } }
+        }
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.checkForMacRazer() } }
+        }
+        let timer = Timer(timeInterval: 30, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
+        timer.tolerance = 10
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+
+        checkForMacRazer()
+        refreshLoginItem()
+        if !ownsLights { showSavedLook() }
+        scan()
+    }
+
+    // MARK: Lights
+
+    func setLook(_ change: (inout Look) -> Void) {
+        var next = look
+        change(&next)
+        guard next != look || !ownsLights else { return }
+        // Only send what changed: the keyboard may be showing an effect this app doesn't offer.
+        let effectChanged = next.effect != look.effect || next.color != look.color || lightsWaiting
+        let brightnessChanged = next.brightness != look.brightness || lightsWaiting
+        look = next
+        ownsLights = true
+        sendLook(effect: effectChanged, brightness: brightnessChanged)
+        // Dragging a slider changes this many times a second; save once it settles.
+        pendingSave?.cancel()
+        let save = DispatchWorkItem { [weak self] in
+            guard let self, let data = try? JSONEncoder().encode(self.look) else { return }
+            self.defaults.set(data, forKey: "look")
+        }
+        pendingSave = save
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: save)
+    }
+
+    private func sendLook(effect: Bool = true, brightness: Bool = true) {
+        guard ownsLights else { return }
+        if effect { keyboardWorker.write(.effect(look.effect, color: look.color), in: .effect) }
+        if brightness { keyboardWorker.write(.brightness(percent: look.brightness), in: .brightness) }
+    }
+
+    private func showSavedLook() {
+        keyboardWorker.read(.savedEffect) { [weak self] reply in
+            MainActor.assumeIsolated {
+                guard let self, !self.ownsLights, let reply else { return }
+                switch reply[2] {
+                case 0: self.look.effect = .off
+                case 2: self.look.effect = .breathe
+                case 3: self.look.effect = .spectrum
+                case 4: self.look.effect = .wave
+                default: self.look.effect = .solid
+                }
+                if self.look.effect.usesColor { self.look.color = RGB(fromLEDs: reply[6...8]) }
+            }
+        }
+        keyboardWorker.read(.savedBrightness) { [weak self] reply in
+            MainActor.assumeIsolated {
+                guard let self, !self.ownsLights, let reply else { return }
+                self.look.brightness = Int((Double(reply[2]) / 2.55).rounded())
+            }
+        }
+    }
+
+    // MARK: Devices
+
+    func refreshBatteries() {
+        lastBatteryRead = Date()
+        keyboardWorker.refreshBattery()
+        mouseWorker.refreshBattery()
+    }
+
+    /// Plugging in one device sends several events, so wait for them to settle.
+    private func scanSoon() {
+        pendingScan?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.scan() }
+        pendingScan = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+    }
+
+    func scan() {
+        lastBatteryRead = Date()
+        keyboardWorker.reconnect()
+        sendLook()
+        mouseWorker.reconnect()
+    }
+
+    /// Talking to a device counts as activity and would keep the display awake, so do nothing
+    /// while nobody is using the Mac. A keyboard that slept may have gone back to its saved
+    /// lighting, so send ours again when someone returns.
+    private func tick() {
+        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+        if idle > 600 { wasAway = true }
+        guard idle < 30 else { return }
+        if wasAway {
+            wasAway = false
+            scan()
+        } else {
+            if lightsWaiting { sendLook() }
+            if Date().timeIntervalSince(lastBatteryRead) > 300 { refreshBatteries() }
+        }
+    }
+
+    private func keyboardChanged(_ state: DeviceState) {
+        let cameBack = state.connection == .ready && keyboard.connection != .ready
+        keyboard = state
+        if cameBack, !ownsLights { showSavedLook() }
+        if let battery = state.battery, keyboardAlert.shouldWarn(battery, threshold: alertThreshold) { warn("Keyboard", battery) }
+    }
+
+    private func mouseChanged(_ state: DeviceState) {
+        mouse = state
+        if let battery = state.battery, mouseAlert.shouldWarn(battery, threshold: alertThreshold) { warn("Mouse", battery) }
+    }
+
+    private func warn(_ device: String, _ battery: Battery) {
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert]) { granted, _ in
+            guard granted else { return }
+            let content = UNMutableNotificationContent()
+            content.title = "\(device) battery is at \(battery.percent)%"
+            content.body = "Plug it in when you get a chance."
+            center.add(UNNotificationRequest(identifier: "low-\(device)", content: content, trigger: nil))
+        }
+    }
+
+    // MARK: Permission, MacRazer, login
+
+    func allowMouse() {
+        // Shows macOS's own question the first time; after that only Settings can change it.
+        if !IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) {
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!)
+        }
+    }
+
+    private func checkForMacRazer() {
+        macRazerRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.macrazer.menubar").isEmpty
+    }
+
+    func quitMacRazer() {
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.macrazer.menubar").forEach { $0.terminate() }
+    }
+
+    func refreshLoginItem() {
+        let status = SMAppService.mainApp.status
+        opensAtLogin = status == .enabled || status == .requiresApproval
+        loginNote = status == .requiresApproval ? "Allow Underglow in System Settings › General › Login Items." : nil
+    }
+
+    func setOpensAtLogin(_ on: Bool) {
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            refreshLoginItem()
+        } catch {
+            refreshLoginItem()
+            loginNote = "macOS didn't accept that: \(error.localizedDescription)"
+        }
+    }
+
+    nonisolated static func makeKeyboardWorker() -> DeviceWorker {
+        DeviceWorker(label: "keyboard", transactionIDs: [0x80, 0x9F, 0x1F]) {
+            RazerUSB.open { pid, name in pid == 0x02F5 || name.hasPrefix("Razer Reclusa Mini") }
+        }
+    }
+
+    // MARK: Previews
+
+    /// Made-up values for `--snapshots`. Never talks to a device.
+    static func preview(keyboard: DeviceState, mouse: DeviceState, look: Look, waiting: Bool = false, macRazer: Bool = false) -> AppModel {
+        let model = AppModel()
+        (model.keyboard, model.mouse, model.look) = (keyboard, mouse, look)
+        (model.lightsWaiting, model.macRazerRunning) = (waiting, macRazer)
+        return model
+    }
+}

@@ -1,0 +1,24 @@
+# Underglow
+
+A small Mac menu bar app for the Razer Reclusa Mini 65% keyboard and DeathAdder V3 HyperSpeed mouse: battery levels and keyboard lights. Early version; see [PLAN.md](PLAN.md) for what's next.
+
+Unofficial. Not affiliated with Razer. No accounts, no telemetry, no network use.
+
+## Build
+Needs macOS 14 or later and the Command Line Tools (no Xcode).
+
+```sh
+scripts/setup-signing.sh        # once: a local signing certificate in its own keychain
+scripts/build-app.sh --install  # build, install to ~/Applications, open
+scripts/test.sh                 # tests, no hardware needed
+```
+
+With the keyboard connected, `~/Applications/Underglow.app/Contents/MacOS/Underglow --check` tests it for real and puts its lighting back. `--snapshots <folder>` draws the windows with made-up values.
+
+## Good to know
+- The mouse needs **Input Monitoring** (System Settings › Privacy & Security). macOS requires it to talk to a mouse. Underglow doesn't read typing.
+- Lighting goes to the keyboard's temporary memory. Its saved lighting is never changed.
+- Every command it can send is listed in `Sources/UnderglowCore/Report.swift`. Nothing can write firmware or saved profiles.
+
+## License and credits
+GPL-3.0-or-later. The device protocol comes from [OpenRazer](https://github.com/openrazer/openrazer), with help from [MacRazer](https://github.com/SorcRR/MacRazer) and [huntsman-for-mac](https://github.com/samir777-eng/huntsman-for-mac).

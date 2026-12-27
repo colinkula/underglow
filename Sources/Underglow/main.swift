@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import AppKit
+
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    let arguments = CommandLine.arguments
+    if let flag = arguments.firstIndex(of: "--snapshots"), flag + 1 < arguments.count {
+        app.setActivationPolicy(.prohibited)
+        do { try Snapshots.write(to: URL(fileURLWithPath: arguments[flag + 1])) } catch { print(error); exit(1) }
+        exit(0)
+    }
+    if arguments.contains("--check") { HardwareCheck.run() }
+    // One owner for the devices: a second copy steps aside.
+    if let id = Bundle.main.bundleIdentifier,
+       NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: { $0 != .current }) { exit(0) }
+
+    app.setActivationPolicy(.accessory)
+    let model = AppModel()
+    let status = StatusItemController(model: model)
+    model.start()
+    withExtendedLifetime(status) { app.run() }
+}

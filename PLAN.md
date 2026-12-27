@@ -2,7 +2,7 @@
 
 A small, Mac-style menu bar app for a Razer Reclusa Mini 65% keyboard and DeathAdder V3 HyperSpeed mouse. It also lets Colin's other projects use the keyboard lights through a simple local API.
 
-**Status:** plan revised 2026-12-27 after a second review and a hardware light test. No app code yet.
+**Status:** step 1 built and installed 2026-12-27; waiting for Colin to try the panel and allow the mouse.
 
 ## What matters most
 1. **Smooth:** reacts right away, never stutters, recovers by itself after sleep or a replug.
@@ -36,7 +36,9 @@ Cut: typing stats (would need to watch keystrokes). Focus is no longer a default
 Permissions are asked for only when a feature needs them, with one plain sentence about why.
 
 ## Smoothness
-Measured 2026-12-27 on the dongle, in temporary memory: one color 7 ms (median), one full per-key frame 12 ms (median, 26 ms worst), about 80 frames a second, no failures in 2,405 row writes. These are command replies; Colin still has to confirm what the keys showed.
+Measured 2026-12-27 on the dongle, in temporary memory: one color 7 ms (median), one full per-key frame 12 ms (median, 26 ms worst), about 80 frames a second, no failures in 2,405 row writes. Colin saw the colors change.
+
+Through the app itself: slider drag, 240 writes, 6.6 ms median, 9.0 ms for 95%, no failures.
 
 - One worker per device, never on the main thread. Newest value wins; old queued ones are dropped.
 - The screen updates at once, confirms in the background, and goes back with a quiet message if it failed.
@@ -75,8 +77,8 @@ Measured 2026-12-27 on the dongle, in temporary memory: one color 7 ms (median),
 Each one ends with something usable, tested on the real devices.
 
 - [x] **0a. Light test:** colors and per-key frames accepted in temporary memory; the saved effect was unchanged.
-- [ ] **0b. Rest of the hardware check:** Colin confirms the colors were visible; find the row/column of each key; unplug/sleep behaviour; battery cost of animation.
-- [ ] **1. Core app:** stable signing so permissions survive rebuilds, device workers, batteries, brightness, color, panel, open at login. Detects MacRazer and offers to quit it (two apps can read each other's replies).
+- [ ] **0b. Rest of the hardware check:** find the row/column of each key; unplug/sleep behaviour; battery cost of animation.
+- [ ] **1. Core app:** stable signing so permissions survive rebuilds, device workers, batteries, brightness, color, panel, open at login. Detects MacRazer and offers to quit it (two apps can read each other's replies). *Built. Still to check: mouse battery, panel opening time, sleep/wake and replug, login item, low battery alert.*
 - [ ] **2. Scrolling:** direction and steady scrolling, mouse only.
 - [ ] **3. API, command, Claude Code lights,** and a finished `docs/API.md`.
 - [ ] **4. Mouse:** DPI, presets, sleep timer, side buttons. Then retire MacRazer.
@@ -89,6 +91,9 @@ Every step finishes with: tests pass, targets above measured, a security look at
 - **Known:** battery, charging, brightness, effect, sleep timer, polling rate, active profile and per-key press depth can be read; colors and per-key frames can be written.
 - **Unknown:** press depth writes and scale (raw 76 is 1.2 mm on a Huntsman V3 Pro, but Razer quotes a 2.0 mm default here); behaviour over cable or Bluetooth; how well steady scrolling works in every app.
 - **Mouse:** no lights; 1,000 Hz maximum on its included dongle.
+
+## Scroll direction
+The usual mouse behaviour, and the default for step 2: roll the wheel toward you and you move down the page. One switch flips it.
 
 ## Open question
 Which of Colin's projects uses the lights first? Suggested: Disc Music, with album colors.

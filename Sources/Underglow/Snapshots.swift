@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import SwiftUI
+import UnderglowCore
+
+/// `Underglow --snapshots <folder>`: draws the panel and settings with made-up values, for checking the design.
+@MainActor
+enum Snapshots {
+    static func write(to folder: URL) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let ready = AppModel.preview(keyboard: .init(connection: .ready, battery: .init(percent: 90, isCharging: true)),
+                                     mouse: .init(connection: .ready, battery: .init(percent: 80, isCharging: false)),
+                                     look: Look(effect: .solid, color: RGB(255, 136, 0), brightness: 70))
+        let trouble = AppModel.preview(keyboard: .init(connection: .asleep, battery: .init(percent: 12, isCharging: false)),
+                                       mouse: .init(connection: .needsPermission), look: Look(effect: .wave), waiting: true, macRazer: true)
+        for (theme, name) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
+            try draw(PanelView(model: ready), theme, folder.appendingPathComponent("panel-\(name).png"))
+            try draw(PanelView(model: trouble), theme, folder.appendingPathComponent("trouble-\(name).png"))
+            try draw(SettingsView(model: trouble), theme, folder.appendingPathComponent("settings-\(name).png"))
+        }
+    }
+
+    private static func draw<V: View>(_ view: V, _ theme: NSAppearance.Name, _ url: URL) throws {
+        let host = NSHostingView(rootView: view.background(Color(nsColor: .windowBackgroundColor)))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: theme)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        try bitmap.representation(using: .png, properties: [:])?.write(to: url)
+    }
+}
