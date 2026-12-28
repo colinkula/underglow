@@ -488,15 +488,24 @@ final class FakeKeyboard: DeviceLink {
 }
 
 @Suite struct Waking {
-    @Test func sweepsFromDarkToTheColor() {
-        let color = RGB(255, 136, 0)
-        func lit(_ p: Double) -> Int { WakeAnimation.frame(p, color: color).dropLast().reduce(0) { n, row in n + stride(from: 5, to: 53, by: 3).filter { row.arguments[$0] > 0 }.count } }
-        #expect(lit(0) == 0)
-        #expect(lit(0.3) > 0 && lit(0.3) < lit(0.6))
-        let end = WakeAnimation.frame(1, color: color)
-        #expect(end == Command.picture { _, _ in color })
-        #expect(WakeAnimation.frame(5, color: color) == end)
-        #expect(end.allSatisfy { $0.arguments[0] == 0 })
+    @Test func ringGrowsFromTheKey() {
+        let color = RGB(255, 136, 0), space = KeyMap.reclusaMini65.places["space"]!
+        func lit(_ p: Double, _ place: Int) -> Set<Int> {
+            var out = Set<Int>()
+            for (r, row) in WakeAnimation.frame(p, color: color, from: place).dropLast().enumerated() {
+                for c in 0..<16 where row.arguments[5 + c * 3] > 0 { out.insert(r * 16 + c) }
+            }
+            return out
+        }
+        #expect(lit(0, space).isEmpty)
+        let early = lit(0.06, space)
+        #expect(early.contains(space) && !early.contains(0) && !early.contains(15) && early.count < 20)
+        #expect(early.isSubset(of: lit(0.4, space)))
+        for place in 0..<KeyExercise.total {
+            #expect(WakeAnimation.frame(1, color: color, from: place) == Command.picture { _, _ in color })
+            #expect(lit(0.99, place).count == KeyExercise.total)
+        }
+        #expect(WakeAnimation.frame(0.5, color: color).allSatisfy { $0.arguments[0] == 0 })
     }
     @Test func sleepTimerLimits() {
         #expect(Command.setSleepTime(seconds: 3600).arguments == [3, 0x84])

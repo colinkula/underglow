@@ -269,19 +269,36 @@ final class AppModel: ObservableObject {
         fadedAt = nil
         guard mayAnimate, ownsLights, look.effect != .off, look.brightness > 0 else { return updateLights() }
         animationTimer?.invalidate()
-        let start = Date(), color = look.effect.usesColor ? look.color : RGB(0, 122, 255)
+        let color = look.effect.usesColor ? look.color : RGB(0, 122, 255)
+        let woke = Date()
+        var start = woke, place = heldKey()
         keyboardWorker.write(WakeAnimation.frame(0, color: color), in: .effect)
         keyboardWorker.write(look.brightnessCommand, in: .brightness)
         let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
                 guard let self else { return timer.invalidate() }
+                // The held key can arrive a moment after the keyboard does. Start again from it.
+                if place == nil, Date().timeIntervalSince(woke) < 0.4, let held = self.heldKey() { place = held; start = Date() }
                 let progress = Date().timeIntervalSince(start) / WakeAnimation.seconds
-                self.keyboardWorker.write(WakeAnimation.frame(progress, color: color), in: .effect)
-                if progress >= 1 { self.stopAnimation(); self.updateLights() }
+                self.keyboardWorker.write(WakeAnimation.frame(progress, color: color, from: place ?? WakeAnimation.middle), in: .effect)
+                if progress >= 1 {
+                    self.log.notice("wake ring from \(place == nil ? "the middle" : "a held key", privacy: .public)")
+                    self.stopAnimation()
+                    self.updateLights()
+                }
             }
         }
         RunLoop.main.add(timer, forMode: .common)
         animationTimer = timer
+    }
+
+    /// Where the key being held down right now is, if there is one. Asked only as the keyboard
+    /// wakes, to start the ring there. It isn't kept or logged.
+    private func heldKey() -> Int? {
+        for (code, name) in Keys.names where CGEventSource.keyState(.combinedSessionState, key: code) {
+            if let place = keyMap.places[name] { return place }
+        }
+        return nil
     }
 
     private func stopAnimation() { animationTimer?.invalidate(); animationTimer = nil }

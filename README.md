@@ -20,7 +20,7 @@ With the keyboard connected, `~/Applications/Underglow.app/Contents/MacOS/Underg
 
 ## Good to know
 - Each build asks for your Mac password to unlock the signing key. Click **Allow**, not Always Allow: anything that can use that key could pass itself off as Underglow and get its permissions.
-- The mouse needs **Input Monitoring** (System Settings › Privacy & Security). macOS requires it to talk to a mouse. Underglow doesn't read typing.
+- The mouse needs **Input Monitoring** (System Settings › Privacy & Security). macOS requires it to talk to a mouse. Underglow doesn't read typing. As the keyboard wakes it checks which key is held down, to start the light ring there; that isn't kept.
 - The scrolling and side button options need **System & App Protection Override** (called Accessibility before macOS 27.3), and only if you turn them on. That permission is broad: macOS has no narrower one for changing scroll events. Underglow receives scroll events, plus the side buttons if you give them an action. Never keys or ordinary clicks.
 - Lighting goes to the keyboard's temporary memory. Its saved lighting is never changed. How far keys press is temporary too, and Underglow sets it again when needed. Mouse speed and sleep time are saved on the mouse.
 - Every command it can send is listed in `Sources/UnderglowCore/Report.swift`. Nothing can write firmware or saved profiles.
