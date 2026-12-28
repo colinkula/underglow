@@ -19,7 +19,7 @@ A small, Mac-style menu bar app for a Razer Reclusa Mini 65% keyboard and DeathA
 | --- | --- | --- |
 | Batteries | both levels in the menu bar, low alerts | time remaining, "charge tonight" |
 | Scrolling | mouse-only direction, **steady scrolling** (same distance per wheel click) | per-app speed |
-| Lights | color, brightness, effects, wave speed, per-key, off when the display sleeps | album colors from Disc Music; speed for Breathe and Spectrum (the keyboard has no setting for it, so Underglow would draw them itself, using more battery) |
+| Lights | color, brightness, effects, one speed slider for Wave, Breathe and Spectrum, per-key, off when the display sleeps | album colors from Disc Music |
 | Claude Code | working / needs you / done | click to jump to that session |
 | API | lights, progress bar, status; `underglow run -- <command>` shows progress, then green or red | |
 | Mouse | DPI, DPI presets, sleep timer, side buttons | per-app DPI |
@@ -112,6 +112,7 @@ Each one ends with something usable, tested on the real devices.
 - [x] **6d. Sleep and wake:** Underglow asks the keyboard about 3 times a second from just before its sleep timer runs out until someone types, so any key plays the wake animation: a ring from the key being held, or from the middle; a ring of light on waking, a fade before sleeping, and a sleep timer up to 1 hour. Still to check: a real sleep and wake with the animations, and that it really stays awake past 15 minutes.
   - Measured: battery reads and light changes don't keep the keyboard awake; it remembers lights and press depth while asleep; asking doesn't reset macOS's idle time; watching uses about 0.25% of a core while it sleeps; the key that wakes it never reaches the Mac.
   - So for short breaks the lights rest instead: they go out after 5 minutes without typing while the keyboard stays awake, and the ring starts from the exact key. Real sleep comes much later. Other apps can still use the lights while resting.
+- [x] **6e. Light speed:** at the middle of the slider the keyboard runs its own Breathe and Spectrum. Anywhere else Underglow draws them, up to 30 colors a second and never faster than one pulse a second. Measured: 6 ms a color, about 2.3% of a core for a fast Breathe. Still to measure: keyboard battery (each reading is logged with whether it was drawing). The ring has its own speed in Settings; Claude's pulses stay fixed.
 - **6c. On hold:** key remapping (Colin decided against it for now), Rapid Trigger, Snap Tap, the dial, saved profiles.
 
 Every step finishes with: tests pass, targets above measured, a security look at anything new, and a UI check in light and dark.

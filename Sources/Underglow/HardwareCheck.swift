@@ -48,6 +48,17 @@ enum HardwareCheck {
         }
         report("wave speeds, slow to fast", times)
 
+        // Breathe at full speed, drawn here, for 3 seconds.
+        times = []
+        let fast = Look(effect: .breathe, color: RGB(0, 122, 255), speed: 1), begin = Date()
+        while Date().timeIntervalSince(begin) < 3 {
+            let phase = Date().timeIntervalSince(begin) / DrawnEffect.period(fast)
+            worker.write(.effect(.solid, color: DrawnEffect.color(fast, phase: phase)), in: .effect)
+            RunLoop.main.run(until: Date().addingTimeInterval(1.0 / 30))
+        }
+        wait()
+        report("drawn breathe", times)
+
         // Make two keys firmer, then put every key back to what the app has chosen.
         var chosen = KeyDepths()
         if let data = UserDefaults(suiteName: "local.underglow")?.data(forKey: "depths"), let saved = try? JSONDecoder().decode(KeyDepths.self, from: data) { chosen = saved }

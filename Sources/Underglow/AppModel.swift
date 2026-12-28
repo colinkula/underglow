@@ -24,6 +24,8 @@ final class AppModel: ObservableObject {
     private var quiet = false
     private var visibleLease: Leases.Lease? { leases.top.flatMap { quiet && !$0.isAlert ? nil : $0 } }
     private var restTimer: Timer?
+    @Published var ringSpeed: WakeAnimation.Speed { didSet { defaults.set(ringSpeed.rawValue, forKey: "ringSpeed") } }
+    private var drawTimer: Timer?
     @Published var animations: Bool { didSet { defaults.set(animations, forKey: "animations") } }
     /// Kept on the keyboard, so nil until it has been read.
     @Published private(set) var keyboardSleep: Int?
@@ -119,6 +121,7 @@ final class AppModel: ObservableObject {
         if let data = defaults.data(forKey: "keyMap"), let saved = try? JSONDecoder().decode(KeyMap.self, from: data) { keyMap = saved }
         if let data = defaults.data(forKey: "depths"), let saved = try? JSONDecoder().decode(KeyDepths.self, from: data) { depths = saved }
         restAfter = defaults.object(forKey: "restAfter") as? Int ?? 300
+        ringSpeed = WakeAnimation.Speed(rawValue: defaults.string(forKey: "ringSpeed") ?? "") ?? .normal
         animations = defaults.object(forKey: "animations") as? Bool ?? true
         darkWithDisplay = defaults.object(forKey: "darkWithDisplay") as? Bool ?? true
         if let data = defaults.data(forKey: "modes"), let saved = try? JSONDecoder().decode([Mode].self, from: data), saved.first?.isEveryday == true {
@@ -144,7 +147,7 @@ final class AppModel: ObservableObject {
         keyboardWorker.onWrite = { [weak self] slot, ok, ms in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.log.info("light \(String(describing: slot), privacy: .public) ok=\(ok) \(ms, format: .fixed(precision: 1)) ms")
+                if self.drawTimer == nil { self.log.info("light \(String(describing: slot), privacy: .public) ok=\(ok) \(ms, format: .fixed(precision: 1)) ms") }
                 if self.lightsWaiting == ok { self.lightsWaiting = !ok }
             }
         }
@@ -281,10 +284,11 @@ final class AppModel: ObservableObject {
     private func playWake() {
         fadedAt = nil
         stopAnimation()
+        stopDrawing()
         guard mayAnimate, ownsLights, look.effect != .off, look.brightness > 0 else { return updateLights() }
         animationTimer?.invalidate()
         let color = look.effect.usesColor ? look.color : RGB(0, 122, 255)
-        let woke = Date()
+        let woke = Date(), seconds = ringSpeed.seconds
         // The key can arrive just after the keyboard does, so stay dark for a moment to wait for it.
         var start = wakePlace == nil ? woke.addingTimeInterval(Self.keyPatience) : woke
         var place = wakePlace
@@ -294,7 +298,7 @@ final class AppModel: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self else { return timer.invalidate() }
                 if place == nil, let found = self.wakePlace { place = found; start = Date() }
-                let progress = Date().timeIntervalSince(start) / WakeAnimation.seconds
+                let progress = Date().timeIntervalSince(start) / seconds
                 self.keyboardWorker.write(WakeAnimation.frame(progress, color: color, from: place ?? WakeAnimation.middle), in: .effect)
                 if progress >= 1 {
                     self.log.notice("wake ring from \(place == nil ? "the middle" : "the key", privacy: .public)")
@@ -583,6 +587,7 @@ final class AppModel: ObservableObject {
         leases.expire(now: now)
         let previewing = previewUntil > now
         let top = previewing ? nil : visibleLease
+        if animationTimer == nil, exercise.map(\.isDone) == false || displayAsleep || top != nil || resting { stopDrawing() }
         if let exercise, !exercise.isDone {
             keyboardWorker.write(exercise.picture, in: .effect)
             keyboardWorker.write(.brightness(percent: 100), in: .brightness)
@@ -594,7 +599,7 @@ final class AppModel: ObservableObject {
             keyboardWorker.write(top.commands, in: .effect)
             if ownsLights { keyboardWorker.write(look.brightnessCommand, in: .brightness) }
         } else if ownsLights || borrower != nil || exercise != nil {
-            keyboardWorker.write(look.effectCommand, in: .effect)
+            showOwnEffect()
             if ownsLights { keyboardWorker.write(resting ? .brightness(percent: 0) : look.brightnessCommand, in: .brightness) }
         }
         let name = leases.top?.app
@@ -672,9 +677,36 @@ final class AppModel: ObservableObject {
         app == ClaudeCode.app ? "Claude Code" : app
     }
 
+    /// The person's own effect: the keyboard's version, or drawn here at another speed.
+    private func showOwnEffect() {
+        guard DrawnEffect.isNeeded(look), !resting else {
+            stopDrawing()
+            return keyboardWorker.write(look.effectCommand, in: .effect)
+        }
+        guard drawTimer == nil else { return } // it follows `look` as it changes
+        log.notice("drawing \(self.look.effect.rawValue, privacy: .public)")
+        var phase = 0.0, last = Date()
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                guard self.keyboard.connection == .ready, !self.displayAsleep, DrawnEffect.isNeeded(self.look) else { return self.stopDrawing() }
+                let now = Date()
+                phase += now.timeIntervalSince(last) / DrawnEffect.period(self.look)
+                last = now
+                // The same color twice isn't sent again, so slow effects need few messages.
+                self.keyboardWorker.write(.effect(.solid, color: DrawnEffect.color(self.look, phase: phase)), in: .effect)
+            }
+        }
+        timer.tolerance = 0.005
+        RunLoop.main.add(timer, forMode: .common)
+        drawTimer = timer
+    }
+
+    private func stopDrawing() { drawTimer?.invalidate(); drawTimer = nil }
+
     private func sendLook(effect: Bool = true, brightness: Bool = true) {
         guard ownsLights else { return }
-        if effect { keyboardWorker.write(look.effectCommand, in: .effect) }
+        if effect { showOwnEffect() }
         if brightness { keyboardWorker.write(look.brightnessCommand, in: .brightness) }
     }
 
@@ -782,6 +814,7 @@ final class AppModel: ObservableObject {
             awaySince = nil
             if reallyAway { playWake() } else { updateLights() }
         }
+        if let battery = state.battery { log.notice("keyboard battery \(battery.percent)% charging=\(battery.isCharging) drawing=\(self.drawTimer != nil) resting=\(self.resting)") }
         if let battery = state.battery, keyboardAlert.shouldWarn(battery, threshold: alertThreshold) { warn("Keyboard", battery) }
     }
 

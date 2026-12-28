@@ -97,6 +97,10 @@ private struct KeyboardSettings: View {
                     .disabled(model.keyboard.connection != .ready)
                 }
                 Toggle("Animate the lights going out and coming back", isOn: $model.animations)
+                Picker("Ring speed", selection: $model.ringSpeed) {
+                    ForEach(WakeAnimation.Speed.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                }
+                .disabled(!model.animations)
             }
             Section {
                 LabeledContent {

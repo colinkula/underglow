@@ -140,6 +140,7 @@ public struct Command: Equatable, Sendable {
 public enum Effect: String, Codable, CaseIterable, Sendable {
     case solid, breathe, spectrum, wave, off
     public var usesColor: Bool { self == .solid || self == .breathe }
+    public var moves: Bool { self == .breathe || self == .spectrum || self == .wave }
 }
 
 public struct RGB: Codable, Equatable, Hashable, Sendable {

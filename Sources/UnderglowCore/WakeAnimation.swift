@@ -3,7 +3,10 @@ import Foundation
 
 /// A bright ring that grows from one key and leaves the person's color behind it.
 public enum WakeAnimation {
-    public static let seconds = 0.8
+    public enum Speed: String, CaseIterable, Sendable {
+        case slow, normal, fast
+        public var seconds: Double { switch self { case .slow: return 1.5; case .normal: return 0.8; case .fast: return 0.45 } }
+    }
     static let band = 3.0
     /// The middle of the keyboard, for when the key isn't known.
     public static let middle = 2 * Command.columns + 7

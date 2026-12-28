@@ -6,7 +6,7 @@ public struct Look: Codable, Equatable, Sendable {
     public var effect: Effect
     public var color: RGB
     public var brightness: Int
-    /// 0 is slowest, 1 is fastest. Only Wave has a speed the keyboard can change.
+    /// 0 is slowest, 1 is fastest. The keyboard can change Wave's; see `DrawnEffect` for the others.
     public var speed: Double
 
     public static let standardSpeed = 0.5

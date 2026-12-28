@@ -126,12 +126,9 @@ private struct LightsView: View {
                 .labelsHidden()
                 .fixedSize()
             }
-            // One row of a fixed height, so the panel never jumps in size.
-            Group {
-                if model.look.effect == .wave { speed } else { colors }
-            }
-            .frame(height: 26)
-
+            // Rows are dimmed rather than removed, so the panel never jumps in size.
+            colors
+            speed
             HStack(spacing: 8) {
                 Image(systemName: "sun.min").foregroundStyle(.secondary)
                 Slider(value: Binding(get: { Double(model.look.brightness) }, set: { new in model.setLook { $0.brightness = Int(new.rounded()) } }), in: 0...100)
@@ -150,10 +147,13 @@ private struct LightsView: View {
     private var speed: some View {
         HStack(spacing: 8) {
             Image(systemName: "tortoise").foregroundStyle(.secondary)
-            Slider(value: Binding(get: { model.look.speed }, set: { new in model.setLook { $0.speed = new } }), in: 0...1)
-                .accessibilityLabel("Wave speed")
+            Slider(value: Binding(get: { model.look.speed }, set: { new in model.setLook { $0.speed = $0.effect == .wave ? new : DrawnEffect.snap(new) } }), in: 0...1)
+                .accessibilityLabel("Speed of the lights")
             Image(systemName: "hare").foregroundStyle(.secondary)
         }
+        .disabled(!model.look.effect.moves)
+        .opacity(model.look.effect.moves ? 1 : 0.35)
+        .help("How fast the lights move")
     }
 
     private var colors: some View {

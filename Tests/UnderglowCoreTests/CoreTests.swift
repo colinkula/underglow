@@ -518,6 +518,33 @@ final class FakeKeyboard: DeviceLink {
     }
 }
 
+@Suite struct Drawn {
+    @Test func theMiddleUsesTheKeyboardsOwn() {
+        #expect(!DrawnEffect.isNeeded(Look(effect: .breathe)))
+        #expect(!DrawnEffect.isNeeded(Look(effect: .spectrum, speed: 0.53)))
+        #expect(DrawnEffect.isNeeded(Look(effect: .breathe, speed: 0.2)))
+        #expect(!DrawnEffect.isNeeded(Look(effect: .wave, speed: 0.2)))
+        #expect(!DrawnEffect.isNeeded(Look(effect: .solid, speed: 0.2)))
+    }
+    @Test func fasterIsShorterAndNeverStrobes() {
+        for effect in [Effect.breathe, .spectrum] {
+            let periods = stride(from: 0.0, through: 1.0, by: 0.1).map { DrawnEffect.period(Look(effect: effect, speed: $0)) }
+            #expect(periods == periods.sorted(by: >))
+            #expect(periods.last! >= 1)
+        }
+        #expect(DrawnEffect.period(Look(effect: .breathe, speed: 99)) >= 1)
+    }
+    @Test func colors() {
+        let breathe = Look(effect: .breathe, color: RGB(200, 100, 0), speed: 1)
+        #expect(DrawnEffect.color(breathe, phase: 0) == RGB(0, 0, 0))
+        #expect(DrawnEffect.color(breathe, phase: 3.5) == RGB(200, 100, 0))
+        let spectrum = Look(effect: .spectrum, speed: 1)
+        #expect(DrawnEffect.color(spectrum, phase: 0) == RGB(255, 0, 0))
+        #expect(DrawnEffect.color(spectrum, phase: 1.0 / 3) == RGB(0, 255, 0))
+        #expect(DrawnEffect.color(spectrum, phase: 2.0 / 3) == RGB(0, 0, 255))
+    }
+}
+
 /// Throws broken and random input at everything another program can reach. Passing means no crash
 /// and nothing stored that breaks the limits.
 @Suite struct Fuzz {
