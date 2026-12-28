@@ -150,7 +150,14 @@ func worker(_ link: FakeLink, ids: [UInt8] = [0x80]) -> DeviceWorker {
         try? await Task.sleep(for: .milliseconds(50))
         #expect(states.value.first == DeviceState(connection: .ready, battery: Battery(percent: 90, isCharging: true)))
         #expect(states.value.last == DeviceState(connection: .asleep, battery: Battery(percent: 90, isCharging: true)))
-        #expect(link.closed)
+        #expect(!link.closed) // kept open, so waking is noticed with one question
+        link.silent = false
+        let before = link.sent.count
+        w.checkAwake {}
+        w.waitUntilIdle()
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(states.value.last?.connection == .ready)
+        #expect(link.sent.count - before == 2)
     }
 }
 

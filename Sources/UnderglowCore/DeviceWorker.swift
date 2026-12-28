@@ -116,6 +116,16 @@ public final class DeviceWorker: @unchecked Sendable {
         }
     }
 
+    /// Asks only whether the device is awake, for noticing sleep and waking quickly.
+    /// `completion` runs on the main queue.
+    public func checkAwake(completion: @escaping () -> Void) {
+        queue.async {
+            if self.connect() { _ = self.send(.firmware) }
+            self.publish()
+            DispatchQueue.main.async(execute: completion)
+        }
+    }
+
     /// A one-off read, for showing what the device already has.
     public func read(_ command: Command, completion: @escaping ([UInt8]?) -> Void) {
         precondition(command.isRead)
@@ -157,7 +167,15 @@ public final class DeviceWorker: @unchecked Sendable {
     // MARK: Queue only
 
     private func connect() -> Bool {
-        if link != nil { return true }
+        if let link {
+            if state.connection == .ready { return true }
+            // Asleep on a connection that's still open: one quick question is enough. If it was
+            // unplugged instead, the USB monitor calls reconnect().
+            guard link.exchange(Command.firmware.bytes(transactionID: transactionID))?.status == .ok else { return false }
+            state.connection = .ready
+            confirmed = [:]
+            return true
+        }
         switch open() {
         case .missing:
             state = DeviceState(connection: .missing)
@@ -195,7 +213,7 @@ public final class DeviceWorker: @unchecked Sendable {
         for _ in 0..<2 {
             if let reply = link.exchange(request), reply.status != .timeout { return reply }
         }
-        disconnect()
+        confirmed = [:]
         state.connection = .asleep
         return nil
     }

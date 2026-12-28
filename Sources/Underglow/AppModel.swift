@@ -242,19 +242,23 @@ final class AppModel: ObservableObject {
     }
     private static var idle: Double { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) }
 
-    /// The key that wakes the keyboard never reaches the Mac, so ask the keyboard twice a second
-    /// while it sleeps, and only while someone is using the Mac.
-    private func watchForWaking() {
-        guard keyboard.connection == .asleep else { wakeWatch?.invalidate(); wakeWatch = nil; return }
+    /// The key that wakes the keyboard never reaches the Mac, and nothing says when it falls asleep.
+    /// So ask the keyboard, from just before its sleep timer runs out until someone types again.
+    /// Asking doesn't keep the keyboard or the display awake (both measured).
+    private func watchForSleep() {
+        let due = Self.keyIdle > Double(keyboardSleep ?? 60) - 35
+        guard keyboard.connection == .asleep || (keyboard.connection == .ready && due) else { wakeWatch?.invalidate(); wakeWatch = nil; return }
         guard wakeWatch == nil else { return }
-        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, !self.checkingWake, !self.displayAsleep, Self.idle < 30 else { return }
+                guard let self, !self.checkingWake else { return }
+                self.watchForSleep() // stops itself once it's no longer needed
+                guard self.wakeWatch != nil, !self.displayAsleep else { return }
                 self.checkingWake = true
-                self.keyboardWorker.reconnect { [weak self] _ in MainActor.assumeIsolated { self?.checkingWake = false } }
+                self.keyboardWorker.checkAwake { [weak self] in MainActor.assumeIsolated { self?.checkingWake = false } }
             }
         }
-        timer.tolerance = 0.1
+        timer.tolerance = 0.05
         RunLoop.main.add(timer, forMode: .common)
         wakeWatch = timer
     }
@@ -619,6 +623,7 @@ final class AppModel: ObservableObject {
     /// lighting, so send ours again when someone returns.
     private func tick() {
         planFade()
+        watchForSleep()
         let idle = Self.idle
         if idle > 600 { wasAway = true }
         guard idle < 30, !displayAsleep else { return }
@@ -636,8 +641,11 @@ final class AppModel: ObservableObject {
     private func keyboardChanged(_ state: DeviceState) {
         let cameBack = state.connection == .ready && keyboard.connection != .ready
         keyboard = state
-        watchForWaking()
-        if state.connection != .ready, awaySince == nil { awaySince = Date() }
+        watchForSleep()
+        if state.connection != .ready, awaySince == nil {
+            awaySince = Date()
+            log.notice("keyboard stopped answering")
+        }
         if cameBack {
             log.notice("keyboard is back")
             readKeyboardSleep()
