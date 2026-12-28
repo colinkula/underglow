@@ -536,8 +536,9 @@ final class FakeKeyboard: DeviceLink {
     }
     @Test func colors() {
         let breathe = Look(effect: .breathe, color: RGB(200, 100, 0), speed: 1)
-        #expect(DrawnEffect.color(breathe, phase: 0) == RGB(0, 0, 0))
-        #expect(DrawnEffect.color(breathe, phase: 3.5) == RGB(200, 100, 0))
+        #expect(DrawnEffect.color(breathe, phase: 3) == RGB(200, 100, 0))
+        #expect(DrawnEffect.color(breathe, phase: 0.5) == RGB(24, 12, 0)) // dimmest, but not off
+        #expect(DrawnEffect.frame(breathe, phase: 0).count == Command.rows + 1)
         let spectrum = Look(effect: .spectrum, speed: 1)
         #expect(DrawnEffect.color(spectrum, phase: 0) == RGB(255, 0, 0))
         #expect(DrawnEffect.color(spectrum, phase: 1.0 / 3) == RGB(0, 255, 0))

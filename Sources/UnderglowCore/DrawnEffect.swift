@@ -18,11 +18,19 @@ public enum DrawnEffect {
         return middle * pow(4, 1 - 2 * min(max(look.speed, 0), 1))
     }
 
+    /// What to send. A picture, not a solid effect: the keyboard accepts a stream of solid effects
+    /// but doesn't show them, seemingly starting over each time (seen by Colin, 2026-12-27).
+    public static func frame(_ look: Look, phase: Double) -> [Command] {
+        let color = color(look, phase: phase)
+        return Command.picture { _, _ in color }
+    }
+
     /// The color at a point in the round, from 0 to 1.
     public static func color(_ look: Look, phase: Double) -> RGB {
         let p = phase - phase.rounded(.down)
         if look.effect == .breathe {
-            let level = (1 - cos(2 * .pi * p)) / 2
+            // Starts at full color and never goes quite dark, so a slow one can't look like it's off.
+            let level = 0.12 + 0.88 * (1 + cos(2 * .pi * p)) / 2
             func dim(_ v: UInt8) -> UInt8 { UInt8((Double(v) * level).rounded()) }
             return RGB(dim(look.color.red), dim(look.color.green), dim(look.color.blue))
         }

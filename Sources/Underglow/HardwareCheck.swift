@@ -53,7 +53,7 @@ enum HardwareCheck {
         let fast = Look(effect: .breathe, color: RGB(0, 122, 255), speed: 1), begin = Date()
         while Date().timeIntervalSince(begin) < 3 {
             let phase = Date().timeIntervalSince(begin) / DrawnEffect.period(fast)
-            worker.write(.effect(.solid, color: DrawnEffect.color(fast, phase: phase)), in: .effect)
+            worker.write(DrawnEffect.frame(fast, phase: phase), in: .effect)
             RunLoop.main.run(until: Date().addingTimeInterval(1.0 / 30))
         }
         wait()

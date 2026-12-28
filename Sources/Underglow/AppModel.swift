@@ -694,7 +694,7 @@ final class AppModel: ObservableObject {
                 phase += now.timeIntervalSince(last) / DrawnEffect.period(self.look)
                 last = now
                 // The same color twice isn't sent again, so slow effects need few messages.
-                self.keyboardWorker.write(.effect(.solid, color: DrawnEffect.color(self.look, phase: phase)), in: .effect)
+                self.keyboardWorker.write(DrawnEffect.frame(self.look, phase: phase), in: .effect)
             }
         }
         timer.tolerance = 0.005
