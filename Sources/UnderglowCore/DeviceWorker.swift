@@ -224,11 +224,18 @@ public final class DeviceWorker: @unchecked Sendable {
             return (slot, commands, requestedAt[slot] ?? .now())
         }) {
             if confirmed[slot] == commands { finish(slot, true, since); continue }
-            let ok = connect() && commands.allSatisfy { send($0)?.status == .ok }
+            let ok = connect() && changes(from: confirmed[slot], to: commands).allSatisfy { send($0)?.status == .ok }
             confirmed[slot] = ok ? commands : nil
             finish(slot, ok, since)
         }
         publish()
+    }
+
+    /// While one picture follows another, the keyboard only needs the rows that differ. It's
+    /// already showing pictures, so the command that starts that isn't needed again either.
+    private func changes(from old: [Command]?, to new: [Command]) -> [Command] {
+        guard let old, new.count > 1, old.count == new.count, old.last == new.last else { return new }
+        return zip(old, new).filter { $0 != $1 }.map(\.1)
     }
 
     private func finish(_ slot: Slot, _ ok: Bool, _ since: DispatchTime) {

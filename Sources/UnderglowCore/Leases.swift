@@ -45,6 +45,8 @@ public struct Leases {
         public let app: String
         public let session: String
         public let commands: [Command]
+        /// The color, if it's one steady color on every key.
+        public let steady: RGB?
         public let isAlert: Bool
         public let ends: Date
         let order: Int
@@ -91,7 +93,8 @@ public struct Leases {
         // Renewing or updating keeps its place, so two busy programs don't make the lights flicker.
         let isAlert = request.alert ?? false
         if old == nil || old!.isAlert != isAlert { count += 1 }
-        leases.append(Lease(app: app, session: session, commands: commands, isAlert: isAlert, ends: now.addingTimeInterval(seconds),
+        leases.append(Lease(app: app, session: session, commands: commands,
+                            steady: request.keys == nil && request.progress == nil && (request.effect ?? .solid) == .solid ? color : nil, isAlert: isAlert, ends: now.addingTimeInterval(seconds),
                             order: old != nil && old!.isAlert == isAlert ? old!.order : count))
     }
 

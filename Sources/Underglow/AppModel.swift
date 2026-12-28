@@ -25,7 +25,8 @@ final class AppModel: ObservableObject {
     private var visibleLease: Leases.Lease? { leases.top.flatMap { quiet && !$0.isAlert ? nil : $0 } }
     private var restTimer: Timer?
     @Published var ringSpeed: WakeAnimation.Speed { didSet { defaults.set(ringSpeed.rawValue, forKey: "ringSpeed") } }
-    private var drawTimer: Timer?
+    private var player = LightPlayer()
+    private var playerTimer: Timer?
     @Published var animations: Bool { didSet { defaults.set(animations, forKey: "animations") } }
     /// Kept on the keyboard, so nil until it has been read.
     @Published private(set) var keyboardSleep: Int?
@@ -147,7 +148,7 @@ final class AppModel: ObservableObject {
         keyboardWorker.onWrite = { [weak self] slot, ok, ms in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if self.drawTimer == nil { self.log.info("light \(String(describing: slot), privacy: .public) ok=\(ok) \(ms, format: .fixed(precision: 1)) ms") }
+                if self.playerTimer == nil { self.log.info("light \(String(describing: slot), privacy: .public) ok=\(ok) \(ms, format: .fixed(precision: 1)) ms") }
                 if self.lightsWaiting == ok { self.lightsWaiting = !ok }
             }
         }
@@ -216,19 +217,13 @@ final class AppModel: ObservableObject {
         change(&next)
         guard next != look || !ownsLights else { return }
         endRest()
-        // Only send what changed: the keyboard may be showing an effect this app doesn't offer.
-        let effectChanged = next.effect != look.effect || next.color != look.color || next.speed != look.speed || lightsWaiting
-        let brightnessChanged = next.brightness != look.brightness || lightsWaiting
+        // Follow the sliders at once. A new effect or color gets a short transition.
+        let seconds = next.effect != look.effect ? 0.4 : next.color != look.color ? 0.25 : 0
         look = next
         if let i = modes.firstIndex(where: { $0.id == activeMode }) { modes[i].look = next }
         ownsLights = true
-        if borrower != nil {
-            // Show the change for a moment, then hand the lights back.
-            previewUntil = Date().addingTimeInterval(3)
-            updateLights()
-        } else {
-            sendLook(effect: effectChanged, brightness: brightnessChanged)
-        }
+        if borrower != nil { previewUntil = Date().addingTimeInterval(3) } // show it for a moment, then hand the lights back
+        updateLights(seconds: seconds)
         // Dragging a slider changes this many times a second; save once it settles.
         pendingSave?.cancel()
         let save = DispatchWorkItem { [weak self] in
@@ -284,8 +279,8 @@ final class AppModel: ObservableObject {
     private func playWake() {
         fadedAt = nil
         stopAnimation()
-        stopDrawing()
-        guard mayAnimate, ownsLights, look.effect != .off, look.brightness > 0 else { return updateLights() }
+        pausePlayer()
+        guard mayAnimate, ownsLights, look.effect != .off, look.brightness > 0 else { return updateLights(seconds: 0) }
         animationTimer?.invalidate()
         let color = look.effect.usesColor ? look.color : RGB(0, 122, 255)
         let woke = Date(), seconds = ringSpeed.seconds
@@ -303,7 +298,9 @@ final class AppModel: ObservableObject {
                 if progress >= 1 {
                     self.log.notice("wake ring from \(place == nil ? "the middle" : "the key", privacy: .public)")
                     self.stopAnimation()
-                    self.updateLights()
+                    // Every key holds `color` now. Go on from there.
+                    _ = self.player.show(Scene(commands: WakeAnimation.frame(1, color: color), brightness: self.look.brightness, steady: color))
+                    self.updateLights(seconds: self.look.effect == .solid ? 0 : 0.4)
                 }
             }
         }
@@ -372,7 +369,7 @@ final class AppModel: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 let left = 1 - Date().timeIntervalSince(start) / 1.5
-                if left <= 0 || !self.resting || self.visibleLease != nil { self.stopAnimation(); self.updateLights(); return }
+                if left <= 0 || !self.resting || self.visibleLease != nil { self.stopAnimation(); self.updateLights(seconds: self.resting ? 0 : 0.4); return }
                 self.keyboardWorker.write(.brightness(percent: Int(from * left)), in: .brightness)
             }
         }
@@ -578,29 +575,31 @@ final class AppModel: ObservableObject {
         look = mode.look
         ownsLights = true
         log.notice("mode changed")
-        updateLights()
+        updateLights(seconds: 1)
     }
 
     /// Everything the keyboard should show right now: a borrower's lights, or the person's own.
-    private func updateLights() {
+    /// `seconds` is how long the change takes; 0 is at once.
+    private func updateLights(seconds: Double = 0.4) {
         let now = Date()
         leases.expire(now: now)
         let previewing = previewUntil > now
         let top = previewing ? nil : visibleLease
-        if animationTimer == nil, exercise.map(\.isDone) == false || displayAsleep || top != nil || resting { stopDrawing() }
         if let exercise, !exercise.isDone {
+            pausePlayer()
             keyboardWorker.write(exercise.picture, in: .effect)
             keyboardWorker.write(.brightness(percent: 100), in: .brightness)
         } else if animationTimer != nil {
             // The animation ends by calling this again.
         } else if displayAsleep {
             // Send nothing: macOS counts it as activity and could wake the display. Waking sends it all.
+            pausePlayer()
         } else if let top {
-            keyboardWorker.write(top.commands, in: .effect)
-            if ownsLights { keyboardWorker.write(look.brightnessCommand, in: .brightness) }
+            show(Scene(commands: top.commands, brightness: look.brightness, steady: top.steady), seconds)
+        } else if resting {
+            show(Scene(commands: [look.effectCommand], brightness: 0), 0)
         } else if ownsLights || borrower != nil || exercise != nil {
-            showOwnEffect()
-            if ownsLights { keyboardWorker.write(resting ? .brightness(percent: 0) : look.brightnessCommand, in: .brightness) }
+            show(Scene(look), seconds)
         }
         let name = leases.top?.app
         if borrower != name { borrower = name }
@@ -677,38 +676,29 @@ final class AppModel: ObservableObject {
         app == ClaudeCode.app ? "Claude Code" : app
     }
 
-    /// The person's own effect: the keyboard's version, or drawn here at another speed.
-    private func showOwnEffect() {
-        guard DrawnEffect.isNeeded(look), !resting else {
-            stopDrawing()
-            return keyboardWorker.write(look.effectCommand, in: .effect)
-        }
-        guard drawTimer == nil else { return } // it follows `look` as it changes
-        log.notice("drawing \(self.look.effect.rawValue, privacy: .public)")
-        var phase = 0.0, last = Date()
-        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+    private func show(_ scene: Scene, _ seconds: Double) {
+        send(player.show(scene, seconds: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : seconds))
+        guard player.isMoving, playerTimer == nil else { return }
+        let timer = Timer(timeInterval: 1.0 / 40, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                guard self.keyboard.connection == .ready, !self.displayAsleep, DrawnEffect.isNeeded(self.look) else { return self.stopDrawing() }
-                let now = Date()
-                phase += now.timeIntervalSince(last) / DrawnEffect.period(self.look)
-                last = now
-                // The same color twice isn't sent again, so slow effects need few messages.
-                self.keyboardWorker.write(DrawnEffect.frame(self.look, phase: phase), in: .effect)
+                guard self.player.isMoving, self.keyboard.connection == .ready, !self.displayAsleep else { return self.pausePlayer() }
+                self.send(self.player.tick())
+                if !self.player.isMoving { self.pausePlayer() }
             }
         }
-        timer.tolerance = 0.005
+        timer.tolerance = 0.003
         RunLoop.main.add(timer, forMode: .common)
-        drawTimer = timer
+        playerTimer = timer
     }
 
-    private func stopDrawing() { drawTimer?.invalidate(); drawTimer = nil }
-
-    private func sendLook(effect: Bool = true, brightness: Bool = true) {
-        guard ownsLights else { return }
-        if effect { showOwnEffect() }
-        if brightness { keyboardWorker.write(look.brightnessCommand, in: .brightness) }
+    private func send(_ output: LightPlayer.Output) {
+        if let effect = output.effect { keyboardWorker.write(effect, in: .effect) }
+        // Resting has its own fade for this.
+        if let brightness = output.brightness, animationTimer == nil { keyboardWorker.write(.brightness(percent: brightness), in: .brightness) }
     }
+
+    private func pausePlayer() { playerTimer?.invalidate(); playerTimer = nil }
 
     private func showSavedLook() {
         keyboardWorker.read(.savedEffect) { [weak self] reply in
@@ -814,7 +804,7 @@ final class AppModel: ObservableObject {
             awaySince = nil
             if reallyAway { playWake() } else { updateLights() }
         }
-        if let battery = state.battery { log.notice("keyboard battery \(battery.percent)% charging=\(battery.isCharging) drawing=\(self.drawTimer != nil) resting=\(self.resting)") }
+        if let battery = state.battery { log.notice("keyboard battery \(battery.percent)% charging=\(battery.isCharging) drawing=\(self.playerTimer != nil) resting=\(self.resting)") }
         if let battery = state.battery, keyboardAlert.shouldWarn(battery, threshold: alertThreshold) { warn("Keyboard", battery) }
     }
 

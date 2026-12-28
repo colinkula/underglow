@@ -546,6 +546,78 @@ final class FakeKeyboard: DeviceLink {
     }
 }
 
+@Suite struct Player {
+    let start = Date(timeIntervalSince1970: 0)
+    func at(_ s: Double) -> Date { start.addingTimeInterval(s) }
+    func first(_ o: LightPlayer.Output) -> [UInt8]? { o.effect.map { Array($0[0].arguments[5..<8]) } }
+
+    @Test func steadyColorsBlend() {
+        var p = LightPlayer()
+        _ = p.show(Scene(Look(color: RGB(255, 0, 0), brightness: 100)), now: start)
+        let still = p.isMoving
+        #expect(!still)
+        _ = p.show(Scene(Look(color: RGB(0, 0, 255), brightness: 20)), seconds: 1, now: start)
+        let half = p.tick(at(0.5))
+        #expect(half.brightness == 60)
+        let mid = RGB(128, 0, 128).forLEDs
+        #expect(zip(first(half)!, mid).allSatisfy { abs(Int($0) - Int($1)) <= 1 })
+        let end = p.tick(at(1))
+        #expect(end.effect == [Look(color: RGB(0, 0, 255)).effectCommand] && end.brightness == 20)
+        #expect(!p.isMoving)
+    }
+    @Test func movingLightsDip() {
+        var p = LightPlayer()
+        _ = p.show(Scene(Look(effect: .wave, brightness: 80)), now: start)
+        let begin = p.show(Scene(Look(effect: .spectrum, brightness: 50)), seconds: 1, now: start)
+        #expect(begin.brightness == 80 && begin.effect == nil)
+        var levels = [Int](), switchedAt: Int?
+        for i in 1...50 {
+            let o = p.tick(at(Double(i) / 40))
+            if let b = o.brightness { levels.append(b) }
+            if o.effect != nil, switchedAt == nil { switchedAt = o.brightness }
+        }
+        #expect(switchedAt == 0) // it changes in the dark
+        #expect(levels.last == 50 && !p.isMoving)
+        #expect(zip(levels, levels.dropFirst()).allSatisfy { abs($0 - $1) <= 12 }) // no jumps
+    }
+    @Test func interruptedBlendContinuesFromThere() {
+        var p = LightPlayer()
+        _ = p.show(Scene(Look(color: RGB(200, 0, 0))), now: start)
+        _ = p.show(Scene(Look(color: RGB(0, 0, 0))), seconds: 1, now: start)
+        let before = first(p.tick(at(0.5)))
+        let after = first(p.show(Scene(Look(color: RGB(0, 200, 0))), seconds: 1, now: at(0.5)))
+        #expect(after == before)
+    }
+    @Test func slidersAndProgressAreImmediate() {
+        var p = LightPlayer()
+        _ = p.show(Scene(Look(brightness: 100)), now: start)
+        let slid = p.show(Scene(Look(brightness: 30)), seconds: 1, now: start)
+        #expect(slid.brightness == 30)
+        _ = p.show(Scene(commands: Command.progress(10, color: RGB(0, 0, 255)), brightness: 30), now: start)
+        let step = p.show(Scene(commands: Command.progress(20, color: RGB(0, 0, 255)), brightness: 30), seconds: 1, now: start)
+        #expect(step.effect == Command.progress(20, color: RGB(0, 0, 255)) && !p.isMoving)
+    }
+    @Test func drawnEffectsKeepTheirPlaceWhenTheSpeedChanges() {
+        var p = LightPlayer()
+        _ = p.show(Scene(Look(effect: .spectrum, speed: 1)), now: start)
+        var before = LightPlayer.Output()
+        for i in 1...40 { before = p.tick(at(Double(i) / 40)) }
+        let after = p.show(Scene(Look(effect: .spectrum, speed: 0.9)), now: at(1.0))
+        #expect(p.isMoving && first(after) == first(before))
+    }
+    @Test func onlyChangedRowsAreSent() {
+        let link = FakeLink(), w = worker(link)
+        let red = Command.picture { _, _ in RGB(255, 0, 0) }
+        w.write(red, in: .effect); w.waitUntilIdle()
+        #expect(link.writes.count == 6)
+        w.write(Command.picture { row, _ in row == 2 ? RGB(0, 0, 255) : RGB(255, 0, 0) }, in: .effect); w.waitUntilIdle()
+        #expect(link.writes.count == 7 && link.writes.last?[10] == 2)
+        w.write(.effect(.solid, color: RGB(1, 2, 3)), in: .effect); w.waitUntilIdle()
+        w.write(red, in: .effect); w.waitUntilIdle()
+        #expect(link.writes.count == 14) // after another effect, everything again
+    }
+}
+
 /// Throws broken and random input at everything another program can reach. Passing means no crash
 /// and nothing stored that breaks the limits.
 @Suite struct Fuzz {
