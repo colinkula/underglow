@@ -67,8 +67,10 @@ public struct Command: Equatable, Sendable {
     public static let savedBrightness = Command(0x0F, 0x84, size: 3, [saved, backlight])
 
     // Writes, temporary memory only
-    public static func brightness(percent: Int) -> Command {
-        let value = UInt8((Double(min(max(percent, 0), 100)) * 2.55).rounded())
+    public static func brightness(percent: Int) -> Command { brightness(percent: Double(percent)) }
+    /// The keyboard has 256 levels, so fades can use steps finer than one percent.
+    public static func brightness(percent: Double) -> Command {
+        let value = UInt8((min(max(percent, 0), 100) * 2.55).rounded())
         return Command(0x0F, 0x04, size: 3, [temporary, backlight, value])
     }
 

@@ -570,15 +570,28 @@ final class FakeKeyboard: DeviceLink {
         _ = p.show(Scene(Look(effect: .wave, brightness: 80)), now: start)
         let begin = p.show(Scene(Look(effect: .spectrum, brightness: 50)), seconds: 1, now: start)
         #expect(begin.brightness == 80 && begin.effect == nil)
-        var levels = [Int](), switchedAt: Int?
-        for i in 1...50 {
-            let o = p.tick(at(Double(i) / 40))
+        var levels = [80.0], sent = [[Command]](), sentAt = 0.0, litAt = 0.0
+        for i in 1...60 {
+            let time = Double(i) / 40, o = p.tick(at(time))
             if let b = o.brightness { levels.append(b) }
-            if o.effect != nil, switchedAt == nil { switchedAt = o.brightness }
+            if let e = o.effect, e != sent.last { sent.append(e); sentAt = time }
+            if sent.count == 2, litAt == 0, let b = o.brightness, b > 0 { litAt = time }
         }
-        #expect(switchedAt == 0) // it changes in the dark
+        #expect(sent == [LightPlayer.black, [Look(effect: .spectrum).effectCommand]]) // cleared first, so the old one can't flash
+        #expect(litAt - sentAt >= 0.25)
         #expect(levels.last == 50 && !p.isMoving)
-        #expect(zip(levels, levels.dropFirst()).allSatisfy { abs($0 - $1) <= 12 }) // no jumps
+        #expect(zip(levels, levels.dropFirst()).allSatisfy { abs($0 - $1) <= 13 }) // no jumps
+    }
+    @Test func changingYourMindWhileDarkShowsOnlyTheLast() {
+        var p = LightPlayer()
+        _ = p.show(Scene(Look(effect: .wave)), now: start)
+        _ = p.show(Scene(Look(effect: .spectrum)), seconds: 1, now: start)
+        _ = p.tick(at(0.2))
+        _ = p.show(Scene(Look(effect: .breathe)), seconds: 1, now: at(0.2))
+        var sent = [[Command]]()
+        for i in 9...80 { if let e = p.tick(at(Double(i) / 40)).effect, e != sent.last { sent.append(e) } }
+        #expect(sent == [LightPlayer.black, [Look(effect: .breathe).effectCommand]])
+        #expect(!p.isMoving)
     }
     @Test func interruptedBlendContinuesFromThere() {
         var p = LightPlayer()

@@ -85,6 +85,7 @@ final class AppModel: ObservableObject {
     private var leaseTimer: Timer?
     private var server: SocketServer?
     private var previewUntil = Date.distantPast
+    private var lastColorChange = Date.distantPast
     private var requestTimes: [Date] = []
     private var mouseTap: MouseTap!
     private var permissionTimer: Timer?
@@ -218,11 +219,14 @@ final class AppModel: ObservableObject {
         guard next != look || !ownsLights else { return }
         endRest()
         // Follow the sliders at once. A new effect or color gets a short transition.
-        let seconds = next.effect != look.effect ? 0.4 : next.color != look.color ? 0.25 : 0
+        // Dragging around the color picker sends a new color many times a second: follow that closely.
+        let dragging = Date().timeIntervalSince(lastColorChange) < 0.2
+        if next.color != look.color { lastColorChange = Date() }
+        let seconds = next.effect != look.effect ? 1 : next.color != look.color ? (dragging ? 0 : 0.7) : 0
         look = next
         if let i = modes.firstIndex(where: { $0.id == activeMode }) { modes[i].look = next }
         ownsLights = true
-        if borrower != nil { previewUntil = Date().addingTimeInterval(3) } // show it for a moment, then hand the lights back
+        if borrower != nil { previewUntil = Date().addingTimeInterval(4) } // show it for a moment, then hand the lights back
         updateLights(seconds: seconds)
         // Dragging a slider changes this many times a second; save once it settles.
         pendingSave?.cancel()
@@ -300,7 +304,7 @@ final class AppModel: ObservableObject {
                     self.stopAnimation()
                     // Every key holds `color` now. Go on from there.
                     _ = self.player.show(Scene(commands: WakeAnimation.frame(1, color: color), brightness: self.look.brightness, steady: color))
-                    self.updateLights(seconds: self.look.effect == .solid ? 0 : 0.4)
+                    self.updateLights(seconds: self.look.effect == .solid ? 0 : 0.7)
                 }
             }
         }
@@ -575,12 +579,12 @@ final class AppModel: ObservableObject {
         look = mode.look
         ownsLights = true
         log.notice("mode changed")
-        updateLights(seconds: 1)
+        updateLights(seconds: 2)
     }
 
     /// Everything the keyboard should show right now: a borrower's lights, or the person's own.
     /// `seconds` is how long the change takes; 0 is at once.
-    private func updateLights(seconds: Double = 0.4) {
+    private func updateLights(seconds: Double = 0.9) {
         let now = Date()
         leases.expire(now: now)
         let previewing = previewUntil > now
