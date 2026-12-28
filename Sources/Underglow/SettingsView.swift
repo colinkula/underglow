@@ -79,6 +79,18 @@ private struct KeyboardSettings: View {
             }
             .disabled(model.keyboard.connection == .missing)
             Section {
+                if let sleep = model.keyboardSleep {
+                    Picker(selection: Binding(get: { sleep }, set: { model.setKeyboardSleep($0) })) {
+                        ForEach(Set([300, 600, 900, 1800, 3600, sleep]).sorted(), id: \.self) { Text($0 == 3600 ? "1 hour" : $0 < 120 ? "1 minute" : "\($0 / 60) minutes").tag($0) }
+                    } label: {
+                        Text("Keyboard sleeps after")
+                        Text("Longer means fewer waits, but uses more battery.")
+                    }
+                    .disabled(model.keyboard.connection != .ready)
+                }
+                Toggle("Animate the lights when it wakes and sleeps", isOn: $model.animations)
+            }
+            Section {
                 LabeledContent {
                     Button("Learn Again…", action: learnKeys).disabled(model.keyboard.connection != .ready)
                 } label: {

@@ -109,6 +109,8 @@ Each one ends with something usable, tested on the real devices.
 - [x] **5. Modes:** Everyday, Night, your own, by time or app; lights off with the display. Still to check: a real display sleep and wake.
 - [x] **6a. Key positions:** all 67 keys mapped with Colin and built in as the default; `underglow keys` works.
 - [x] **6b. Press depth:** a light-to-firm slider for the whole keyboard or chosen keys, with a picture and a reset. Temporary memory only; Underglow sends it again after the keyboard restarts. Checked on the keyboard.
+- [x] **6d. Sleep and wake:** lights come back within about half a second of the keyboard answering, a sweep on waking, a fade before sleeping, and a sleep timer up to 1 hour. Still to check: a real sleep and wake with the animations, and that it really stays awake past 15 minutes.
+  - Measured: battery reads and light changes don't keep the keyboard awake; it remembers lights and press depth while asleep; the key that wakes it never reaches the Mac.
 - **6c. On hold:** key remapping (Colin decided against it for now), Rapid Trigger, Snap Tap, the dial, saved profiles.
 
 Every step finishes with: tests pass, targets above measured, a security look at anything new, and a UI check in light and dark.

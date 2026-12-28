@@ -480,6 +480,24 @@ final class FakeKeyboard: DeviceLink {
     }
 }
 
+@Suite struct Waking {
+    @Test func sweepsFromDarkToTheColor() {
+        let color = RGB(255, 136, 0)
+        func lit(_ p: Double) -> Int { WakeAnimation.frame(p, color: color).dropLast().reduce(0) { n, row in n + stride(from: 5, to: 53, by: 3).filter { row.arguments[$0] > 0 }.count } }
+        #expect(lit(0) == 0)
+        #expect(lit(0.3) > 0 && lit(0.3) < lit(0.6))
+        let end = WakeAnimation.frame(1, color: color)
+        #expect(end == Command.picture { _, _ in color })
+        #expect(WakeAnimation.frame(5, color: color) == end)
+        #expect(end.allSatisfy { $0.arguments[0] == 0 })
+    }
+    @Test func sleepTimerLimits() {
+        #expect(Command.setSleepTime(seconds: 3600).arguments == [3, 0x84])
+        #expect(Command.setSleepTime(seconds: 3600, most: 3600).arguments == [0x0E, 0x10])
+        #expect(Command.setSleepTime(seconds: 99999, most: 99999).arguments == [0x0E, 0x10])
+    }
+}
+
 /// Throws broken and random input at everything another program can reach. Passing means no crash
 /// and nothing stored that breaks the limits.
 @Suite struct Fuzz {

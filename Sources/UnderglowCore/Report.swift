@@ -109,8 +109,9 @@ public struct Command: Equatable, Sendable {
         return Command(0x04, 0x06, size: 0x26, [saved, steps.active, UInt8(each.count / 7)] + each)
     }
 
-    public static func setSleepTime(seconds: Int) -> Command {
-        let s = min(max(seconds, 60), 900)
+    /// OpenRazer stops at 15 minutes. The keyboard took and kept up to an hour when tried; the mouse hasn't been tried past 15.
+    public static func setSleepTime(seconds: Int, most: Int = 900) -> Command {
+        let s = min(max(seconds, 60), min(most, 3600))
         return Command(0x07, 0x03, size: 2, [UInt8(s >> 8), UInt8(s & 0xFF)])
     }
 

@@ -16,6 +16,15 @@ final class AppModel: ObservableObject {
     @Published private(set) var look = Look()
     @Published private(set) var keyMap = KeyMap.reclusaMini65
     @Published private(set) var depths = KeyDepths()
+    @Published var animations: Bool { didSet { defaults.set(animations, forKey: "animations") } }
+    /// Kept on the keyboard, so nil until it has been read.
+    @Published private(set) var keyboardSleep: Int?
+    private var animationTimer: Timer?
+    private var wakeWatch: Timer?
+    private var checkingWake = false
+    private var awaySince: Date?
+    private var fadeTimer: Timer?
+    private var fadedAt: Date?
     @Published private(set) var depthNote: String?
     @Published private(set) var exercise: KeyExercise?
     @Published private(set) var exerciseNote: String?
@@ -98,6 +107,7 @@ final class AppModel: ObservableObject {
         }
         if let data = defaults.data(forKey: "keyMap"), let saved = try? JSONDecoder().decode(KeyMap.self, from: data) { keyMap = saved }
         if let data = defaults.data(forKey: "depths"), let saved = try? JSONDecoder().decode(KeyDepths.self, from: data) { depths = saved }
+        animations = defaults.object(forKey: "animations") as? Bool ?? true
         darkWithDisplay = defaults.object(forKey: "darkWithDisplay") as? Bool ?? true
         if let data = defaults.data(forKey: "modes"), let saved = try? JSONDecoder().decode([Mode].self, from: data), saved.first?.isEveryday == true {
             modes = saved
@@ -210,6 +220,115 @@ final class AppModel: ObservableObject {
         }
         pendingSave = save
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: save)
+    }
+
+    // MARK: Sleeping and waking
+
+    func setKeyboardSleep(_ seconds: Int) {
+        keyboardSleep = seconds
+        keyboardWorker.write(.setSleepTime(seconds: seconds, most: 3600), in: .sleepTime)
+    }
+
+    private func readKeyboardSleep() {
+        keyboardWorker.read(.sleepTime) { [weak self] reply in
+            MainActor.assumeIsolated { if let self, let reply { self.keyboardSleep = Int(reply[0]) << 8 | Int(reply[1]) } }
+        }
+    }
+
+    /// Seconds since any key was pressed. macOS gives only the time, not which key.
+    private static var keyIdle: Double {
+        min(CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown),
+            CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .flagsChanged))
+    }
+    private static var idle: Double { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) }
+
+    /// The key that wakes the keyboard never reaches the Mac, so ask the keyboard twice a second
+    /// while it sleeps, and only while someone is using the Mac.
+    private func watchForWaking() {
+        guard keyboard.connection == .asleep else { wakeWatch?.invalidate(); wakeWatch = nil; return }
+        guard wakeWatch == nil else { return }
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.checkingWake, !self.displayAsleep, Self.idle < 30 else { return }
+                self.checkingWake = true
+                self.keyboardWorker.reconnect { [weak self] _ in MainActor.assumeIsolated { self?.checkingWake = false } }
+            }
+        }
+        timer.tolerance = 0.1
+        RunLoop.main.add(timer, forMode: .common)
+        wakeWatch = timer
+    }
+
+    private var mayAnimate: Bool { animations && !displayAsleep && exercise == nil && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    private func playWake() {
+        fadedAt = nil
+        guard mayAnimate, ownsLights, look.effect != .off, look.brightness > 0 else { return updateLights() }
+        animationTimer?.invalidate()
+        let start = Date(), color = look.effect.usesColor ? look.color : RGB(0, 122, 255)
+        keyboardWorker.write(WakeAnimation.frame(0, color: color), in: .effect)
+        keyboardWorker.write(look.brightnessCommand, in: .brightness)
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { return timer.invalidate() }
+                let progress = Date().timeIntervalSince(start) / WakeAnimation.seconds
+                self.keyboardWorker.write(WakeAnimation.frame(progress, color: color), in: .effect)
+                if progress >= 1 { self.stopAnimation(); self.updateLights() }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        animationTimer = timer
+    }
+
+    private func stopAnimation() { animationTimer?.invalidate(); animationTimer = nil }
+
+    /// Plans the fade for a few seconds before the keyboard turns itself off.
+    private func planFade() {
+        guard fadeTimer == nil, fadedAt == nil, keyboard.connection == .ready, let sleep = keyboardSleep else { return }
+        let wait = Double(sleep) - Self.keyIdle - 3
+        guard wait > 0, wait < 60 else { return }
+        let timer = Timer(timeInterval: wait, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.fadeTimer = nil
+                // Someone typed since: plan again later.
+                guard Double(sleep) - Self.keyIdle < 5, self.keyboard.connection == .ready, self.mayAnimate, self.animationTimer == nil,
+                      self.ownsLights, self.look.effect != .off, self.look.brightness > 10 else { return }
+                self.fade()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        fadeTimer = timer
+    }
+
+    /// Down to a faint glow, not to black: the keyboard remembers this, and it shouldn't look
+    /// broken if it wakes up connected to another computer.
+    private func fade() {
+        let start = Date(), from = Double(look.brightness)
+        fadedAt = start
+        var asked = false
+        let timer = Timer(timeInterval: 1.0 / 20, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let passed = Date().timeIntervalSince(start)
+                if Self.keyIdle < passed || passed > 40 || self.displayAsleep {
+                    // It's being used, or it didn't go to sleep after all.
+                    self.fadedAt = nil
+                    self.stopAnimation()
+                    self.updateLights()
+                } else if self.keyboard.connection != .ready {
+                    self.stopAnimation()
+                } else if passed <= 1.6 {
+                    let level = max(0, 1 - passed / 1.5)
+                    self.keyboardWorker.write(.brightness(percent: Int(8 + (from - 8) * level)), in: .brightness)
+                } else if passed > 20, !asked {
+                    asked = true
+                    self.keyboardWorker.refreshBattery() // finds out whether it's asleep
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        animationTimer = timer
     }
 
     // MARK: Press depth
@@ -350,6 +469,8 @@ final class AppModel: ObservableObject {
         if let exercise, !exercise.isDone {
             keyboardWorker.write(exercise.picture, in: .effect)
             keyboardWorker.write(.brightness(percent: 100), in: .brightness)
+        } else if animationTimer != nil {
+            // The animation ends by calling this again.
         } else if displayAsleep {
             // Send nothing: macOS counts it as activity and could wake the display. Waking sends it all.
         } else if let top {
@@ -497,7 +618,8 @@ final class AppModel: ObservableObject {
     /// while nobody is using the Mac. A keyboard that slept may have gone back to its saved
     /// lighting, so send ours again when someone returns.
     private func tick() {
-        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+        planFade()
+        let idle = Self.idle
         if idle > 600 { wasAway = true }
         guard idle < 30, !displayAsleep else { return }
         if wasAway {
@@ -506,7 +628,7 @@ final class AppModel: ObservableObject {
         } else {
             if lightsWaiting { updateLights() }
             // Someone is at the Mac, so a sleeping device may just have woken up.
-            let asleep = keyboard.connection == .asleep || mouse.connection == .asleep
+            let asleep = mouse.connection == .asleep // the keyboard has its own watch
             if Date().timeIntervalSince(lastBatteryRead) > (asleep ? 25 : 300) { refreshBatteries() }
         }
     }
@@ -514,7 +636,18 @@ final class AppModel: ObservableObject {
     private func keyboardChanged(_ state: DeviceState) {
         let cameBack = state.connection == .ready && keyboard.connection != .ready
         keyboard = state
-        if cameBack, !ownsLights { showSavedLook() }
+        watchForWaking()
+        if state.connection != .ready, awaySince == nil { awaySince = Date() }
+        if cameBack {
+            log.notice("keyboard is back")
+            readKeyboardSleep()
+            if !ownsLights { showSavedLook() }
+            if !depths.isStandard || depthsWaiting { sendDepths() }
+            // A lost reply can look like sleep for a moment. Don't sweep the lights for that.
+            let reallyAway = awaySince.map { Date().timeIntervalSince($0) > 3 } ?? true
+            awaySince = nil
+            if reallyAway { playWake() } else { updateLights() }
+        }
         if let battery = state.battery, keyboardAlert.shouldWarn(battery, threshold: alertThreshold) { warn("Keyboard", battery) }
     }
 
@@ -679,6 +812,7 @@ final class AppModel: ObservableObject {
         model.borrower = borrower
         model.modes = Mode.starting(with: look) + [Mode(name: "Focus", look: look, trigger: .apps(["com.apple.Terminal", "com.microsoft.VSCode"]))]
         model.chosenMode = nil
+        model.keyboardSleep = 900
         model.depths.set(120, for: ["caps", "a"])
         model.exercise = KeyExercise()
         for _ in 0..<23 { model.exercise?.skip() }
