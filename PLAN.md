@@ -111,6 +111,7 @@ Each one ends with something usable, tested on the real devices.
 - [x] **6b. Press depth:** a light-to-firm slider for the whole keyboard or chosen keys, with a picture and a reset. Temporary memory only; Underglow sends it again after the keyboard restarts. Checked on the keyboard.
 - [x] **6d. Sleep and wake:** Underglow asks the keyboard about 3 times a second from just before its sleep timer runs out until someone types, so any key plays the wake animation: a ring from the key being held, or from the middle; a ring of light on waking, a fade before sleeping, and a sleep timer up to 1 hour. Still to check: a real sleep and wake with the animations, and that it really stays awake past 15 minutes.
   - Measured: battery reads and light changes don't keep the keyboard awake; it remembers lights and press depth while asleep; asking doesn't reset macOS's idle time; watching uses about 0.25% of a core while it sleeps; the key that wakes it never reaches the Mac.
+  - So for short breaks the lights rest instead: they go out after 5 minutes without typing while the keyboard stays awake, and the ring starts from the exact key. Real sleep comes much later. Other apps can still use the lights while resting.
 - **6c. On hold:** key remapping (Colin decided against it for now), Rapid Trigger, Snap Tap, the dial, saved profiles.
 
 Every step finishes with: tests pass, targets above measured, a security look at anything new, and a UI check in light and dark.

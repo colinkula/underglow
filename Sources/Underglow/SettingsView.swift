@@ -79,16 +79,24 @@ private struct KeyboardSettings: View {
             }
             .disabled(model.keyboard.connection == .missing)
             Section {
+                Picker(selection: $model.restAfter) {
+                    ForEach([60, 120, 300, 600, 900], id: \.self) { Text($0 == 60 ? "1 minute" : "\($0 / 60) minutes").tag($0) }
+                    Divider()
+                    Text("Never").tag(0)
+                } label: {
+                    Text("Lights go out after")
+                    Text("The keyboard stays ready, so your next key works right away.")
+                }
                 if let sleep = model.keyboardSleep {
                     Picker(selection: Binding(get: { sleep }, set: { model.setKeyboardSleep($0) })) {
                         ForEach(Set([300, 600, 900, 1800, 3600, sleep]).sorted(), id: \.self) { Text($0 == 3600 ? "1 hour" : $0 < 120 ? "1 minute" : "\($0 / 60) minutes").tag($0) }
                     } label: {
                         Text("Keyboard sleeps after")
-                        Text("Longer means fewer waits, but uses more battery.")
+                        Text("Saves more battery, but the first key only wakes it.")
                     }
                     .disabled(model.keyboard.connection != .ready)
                 }
-                Toggle("Animate the lights when it wakes and sleeps", isOn: $model.animations)
+                Toggle("Animate the lights going out and coming back", isOn: $model.animations)
             }
             Section {
                 LabeledContent {

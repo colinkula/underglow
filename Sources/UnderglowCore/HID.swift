@@ -93,3 +93,48 @@ public final class USBMonitor {
         IONotificationPortDestroy(port)
     }
 }
+
+/// Hears the first key pressed on the Razer keyboard, then stops by itself. Used only while the
+/// keyboard is asleep and just after it wakes. Other keyboards aren't listened to.
+/// Needs Input Monitoring. Main queue only.
+public final class FirstKeyListener {
+    private var manager: IOHIDManager?
+    private var onKey: ((String) -> Void)?
+    public var isListening: Bool { manager != nil }
+    public init() {}
+
+    @discardableResult
+    public func start(productID: Int, onKey: @escaping (String) -> Void) -> Bool {
+        stop()
+        let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+        IOHIDManagerSetDeviceMatching(manager, [kIOHIDVendorIDKey: RazerUSB.vendorID, kIOHIDProductIDKey: productID,
+                                                kIOHIDPrimaryUsagePageKey: 1, kIOHIDPrimaryUsageKey: 6] as CFDictionary)
+        IOHIDManagerSetInputValueMatching(manager, [kIOHIDElementUsagePageKey: 7] as CFDictionary)
+        IOHIDManagerRegisterInputValueCallback(manager, { context, _, _, value in
+            let usage = IOHIDElementGetUsage(IOHIDValueGetElement(value))
+            guard IOHIDValueGetIntegerValue(value) != 0, let name = Keys.usages[usage] else { return }
+            let me = Unmanaged<FirstKeyListener>.fromOpaque(context!).takeUnretainedValue()
+            let onKey = me.onKey
+            me.stop()
+            onKey?(name)
+        }, Unmanaged.passUnretained(self).toOpaque())
+        IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
+        guard IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone)) == kIOReturnSuccess else {
+            IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
+            return false
+        }
+        self.manager = manager
+        self.onKey = onKey
+        return true
+    }
+
+    public func stop() {
+        guard let manager else { return }
+        self.manager = nil
+        onKey = nil
+        IOHIDManagerRegisterInputValueCallback(manager, nil, nil)
+        IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
+        IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone))
+    }
+    deinit { stop() }
+}

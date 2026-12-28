@@ -44,6 +44,10 @@ struct PanelView: View {
             HStack {
                 Button("Settings…", action: openSettings)
                 Spacer()
+                Button("Lights Out", action: model.lightsOut)
+                    .disabled(model.keyboard.connection != .ready || model.look.effect == .off || model.look.brightness == 0)
+                    .help("Dark until you press a key")
+                Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
             }
             .buttonStyle(.plain)

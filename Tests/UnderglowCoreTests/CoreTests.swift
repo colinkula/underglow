@@ -425,6 +425,10 @@ final class Box<T>: @unchecked Sendable { var value: T; init(_ value: T) { self.
         #expect(throws: APIError.self) { try l.put(LightRequest(keys: ["nope": "red"]), app: "a", session: "s", map: map) }
         #expect(throws: APIError.self) { try l.put(LightRequest(keys: ["w": "red"]), app: "a", session: "s") }
     }
+    @Test func usbNamesMatchTheKeyboard() {
+        #expect(Set(Keys.usages.values).count == Keys.usages.count)
+        #expect(Set(KeyMap.reclusaMini65.places.keys).subtracting(Keys.usages.values) == ["fn"])
+    }
     @Test func namesAreUnique() { #expect(Set(Keys.names.values).count == Keys.names.count) }
 }
 

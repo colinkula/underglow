@@ -16,6 +16,14 @@ final class AppModel: ObservableObject {
     @Published private(set) var look = Look()
     @Published private(set) var keyMap = KeyMap.reclusaMini65
     @Published private(set) var depths = KeyDepths()
+    /// Seconds without typing until the lights go out while the keyboard stays awake. 0 is never.
+    @Published var restAfter: Int { didSet { defaults.set(restAfter, forKey: "restAfter"); restTimer?.invalidate(); restTimer = nil; planRest() } }
+    /// Lights out, waiting for a key. Other apps can still use the lights meanwhile.
+    private var resting = false
+    /// Lights Out was clicked: ordinary requests from other apps stay dark too. Alerts still show.
+    private var quiet = false
+    private var visibleLease: Leases.Lease? { leases.top.flatMap { quiet && !$0.isAlert ? nil : $0 } }
+    private var restTimer: Timer?
     @Published var animations: Bool { didSet { defaults.set(animations, forKey: "animations") } }
     /// Kept on the keyboard, so nil until it has been read.
     @Published private(set) var keyboardSleep: Int?
@@ -23,6 +31,9 @@ final class AppModel: ObservableObject {
     private var wakeWatch: Timer?
     private var checkingWake = false
     private var awaySince: Date?
+    private let firstKey = FirstKeyListener()
+    private var wakePlace: Int?
+    private var awakeAt: Date?
     private var fadeTimer: Timer?
     private var fadedAt: Date?
     @Published private(set) var depthNote: String?
@@ -107,6 +118,7 @@ final class AppModel: ObservableObject {
         }
         if let data = defaults.data(forKey: "keyMap"), let saved = try? JSONDecoder().decode(KeyMap.self, from: data) { keyMap = saved }
         if let data = defaults.data(forKey: "depths"), let saved = try? JSONDecoder().decode(KeyDepths.self, from: data) { depths = saved }
+        restAfter = defaults.object(forKey: "restAfter") as? Int ?? 300
         animations = defaults.object(forKey: "animations") as? Bool ?? true
         darkWithDisplay = defaults.object(forKey: "darkWithDisplay") as? Bool ?? true
         if let data = defaults.data(forKey: "modes"), let saved = try? JSONDecoder().decode([Mode].self, from: data), saved.first?.isEveryday == true {
@@ -200,6 +212,7 @@ final class AppModel: ObservableObject {
         var next = look
         change(&next)
         guard next != look || !ownsLights else { return }
+        endRest()
         // Only send what changed: the keyboard may be showing an effect this app doesn't offer.
         let effectChanged = next.effect != look.effect || next.color != look.color || next.speed != look.speed || lightsWaiting
         let brightnessChanged = next.brightness != look.brightness || lightsWaiting
@@ -267,22 +280,24 @@ final class AppModel: ObservableObject {
 
     private func playWake() {
         fadedAt = nil
+        stopAnimation()
         guard mayAnimate, ownsLights, look.effect != .off, look.brightness > 0 else { return updateLights() }
         animationTimer?.invalidate()
         let color = look.effect.usesColor ? look.color : RGB(0, 122, 255)
         let woke = Date()
-        var start = woke, place = heldKey()
+        // The key can arrive just after the keyboard does, so stay dark for a moment to wait for it.
+        var start = wakePlace == nil ? woke.addingTimeInterval(Self.keyPatience) : woke
+        var place = wakePlace
         keyboardWorker.write(WakeAnimation.frame(0, color: color), in: .effect)
         keyboardWorker.write(look.brightnessCommand, in: .brightness)
         let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
                 guard let self else { return timer.invalidate() }
-                // The held key can arrive a moment after the keyboard does. Start again from it.
-                if place == nil, Date().timeIntervalSince(woke) < 0.4, let held = self.heldKey() { place = held; start = Date() }
+                if place == nil, let found = self.wakePlace { place = found; start = Date() }
                 let progress = Date().timeIntervalSince(start) / WakeAnimation.seconds
                 self.keyboardWorker.write(WakeAnimation.frame(progress, color: color, from: place ?? WakeAnimation.middle), in: .effect)
                 if progress >= 1 {
-                    self.log.notice("wake ring from \(place == nil ? "the middle" : "a held key", privacy: .public)")
+                    self.log.notice("wake ring from \(place == nil ? "the middle" : "the key", privacy: .public)")
                     self.stopAnimation()
                     self.updateLights()
                 }
@@ -292,16 +307,95 @@ final class AppModel: ObservableObject {
         animationTimer = timer
     }
 
-    /// Where the key being held down right now is, if there is one. Asked only as the keyboard
-    /// wakes, to start the ring there. It isn't kept or logged.
-    private func heldKey() -> Int? {
-        for (code, name) in Keys.names where CGEventSource.keyState(.combinedSessionState, key: code) {
-            if let place = keyMap.places[name] { return place }
+    private static let keyPatience = 0.4
+
+    /// From falling asleep until the first key: that key is where the ring starts. Only its place
+    /// on the keyboard is kept, and only until the ring has played.
+    private func listenForWakeKey() {
+        wakePlace = nil
+        firstKey.start(productID: 0x02F5) { [weak self] name in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.wakePlace = self.keyMap.places[name]
+                let late = self.awakeAt.map { Date().timeIntervalSince($0) * 1000 }
+                self.log.notice("first key arrived \(late.map { String(format: "%.0f ms after the keyboard answered", $0) } ?? "before the keyboard answered", privacy: .public)")
+                if late == nil { self.keyboardWorker.checkAwake {} }
+            }
         }
-        return nil
+        log.notice("listening for the waking key: \(self.firstKey.isListening)")
     }
 
     private func stopAnimation() { animationTimer?.invalidate(); animationTimer = nil }
+
+    // MARK: Resting
+
+    private func planRest() {
+        guard restTimer == nil, !resting, restAfter > 0 else { return }
+        let wait = max(0.1, Double(restAfter) - Self.keyIdle)
+        guard wait < 60 else { return }
+        let timer = Timer(timeInterval: wait, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.restTimer = nil
+                guard Self.keyIdle >= Double(self.restAfter) - 0.5 else { return self.planRest() }
+                self.rest()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        restTimer = timer
+    }
+
+    private func rest() {
+        guard !resting, keyboard.connection == .ready, ownsLights, look.effect != .off, look.brightness > 0, visibleLease == nil,
+              exercise == nil, !displayAsleep, animationTimer == nil, fadedAt == nil else { return }
+        // Without this there'd be no way to know when to bring the lights back.
+        guard firstKey.start(productID: 0x02F5, onKey: { [weak self] name in
+            MainActor.assumeIsolated {
+                guard let self, self.resting else { return }
+                self.wakePlace = self.keyMap.places[name]
+                self.resting = false
+                self.quiet = false
+                self.log.notice("rest ended by a key")
+                self.playWake()
+                self.wakePlace = nil
+            }
+        }) else { return }
+        resting = true
+        log.notice("resting")
+        guard animations, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return updateLights() }
+        let start = Date(), from = Double(look.brightness)
+        let timer = Timer(timeInterval: 1.0 / 20, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let left = 1 - Date().timeIntervalSince(start) / 1.5
+                if left <= 0 || !self.resting || self.visibleLease != nil { self.stopAnimation(); self.updateLights(); return }
+                self.keyboardWorker.write(.brightness(percent: Int(from * left)), in: .brightness)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        animationTimer = timer
+    }
+
+    /// Lights Out in the panel: dark until the next key, whatever the timer says.
+    func lightsOut() {
+        guard keyboard.connection == .ready else { return }
+        endRest()
+        stopAnimation()
+        fadedAt = nil
+        ownsLights = true
+        quiet = true
+        rest()
+        if !resting { quiet = false; updateLights() }
+    }
+
+    /// For anything other than a key, such as changing the lights in the panel.
+    private func endRest() {
+        quiet = false
+        guard resting else { return }
+        resting = false
+        firstKey.stop()
+        stopAnimation()
+    }
 
     /// Plans the fade for a few seconds before the keyboard turns itself off.
     private func planFade() {
@@ -315,7 +409,8 @@ final class AppModel: ObservableObject {
                 // Someone typed since: plan again later.
                 guard Double(sleep) - Self.keyIdle < 5, self.keyboard.connection == .ready, self.mayAnimate, self.animationTimer == nil,
                       self.ownsLights, self.look.effect != .off, self.look.brightness > 10 else { return }
-                self.fade()
+                // Resting is already dark. Leave the faint glow the keyboard should remember.
+                if self.resting { self.keyboardWorker.write(.brightness(percent: 8), in: .brightness) } else { self.fade() }
             }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -390,6 +485,7 @@ final class AppModel: ObservableObject {
     // MARK: Learning the keys
 
     func startExercise() {
+        endRest()
         exercise = KeyExercise()
         exerciseNote = nil
         updateLights()
@@ -486,7 +582,7 @@ final class AppModel: ObservableObject {
         let now = Date()
         leases.expire(now: now)
         let previewing = previewUntil > now
-        let top = previewing ? nil : leases.top
+        let top = previewing ? nil : visibleLease
         if let exercise, !exercise.isDone {
             keyboardWorker.write(exercise.picture, in: .effect)
             keyboardWorker.write(.brightness(percent: 100), in: .brightness)
@@ -499,7 +595,7 @@ final class AppModel: ObservableObject {
             if ownsLights { keyboardWorker.write(look.brightnessCommand, in: .brightness) }
         } else if ownsLights || borrower != nil || exercise != nil {
             keyboardWorker.write(look.effectCommand, in: .effect)
-            if ownsLights { keyboardWorker.write(look.brightnessCommand, in: .brightness) }
+            if ownsLights { keyboardWorker.write(resting ? .brightness(percent: 0) : look.brightnessCommand, in: .brightness) }
         }
         let name = leases.top?.app
         if borrower != name { borrower = name }
@@ -639,6 +735,7 @@ final class AppModel: ObservableObject {
     /// while nobody is using the Mac. A keyboard that slept may have gone back to its saved
     /// lighting, so send ours again when someone returns.
     private func tick() {
+        planRest()
         planFade()
         watchForSleep()
         let idle = Self.idle
@@ -663,8 +760,20 @@ final class AppModel: ObservableObject {
             awaySince = Date()
             log.notice("keyboard stopped answering")
         }
+        if state.connection == .asleep, resting || !firstKey.isListening { resting = false; quiet = false; awakeAt = nil; listenForWakeKey() }
+        if state.connection == .missing || state.connection == .needsPermission { endRest() }
         if cameBack {
             log.notice("keyboard is back")
+            let now = Date()
+            awakeAt = now
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.awakeAt == now else { return }
+                    if self.firstKey.isListening { self.log.notice("no key arrived within 3 s of waking") }
+                    self.firstKey.stop()
+                    self.wakePlace = nil
+                }
+            }
             readKeyboardSleep()
             if !ownsLights { showSavedLook() }
             if !depths.isStandard || depthsWaiting { sendDepths() }

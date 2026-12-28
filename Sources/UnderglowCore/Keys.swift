@@ -14,6 +14,21 @@ public enum Keys {
     ]
 }
 
+extension Keys {
+    /// The same names by USB keyboard usage, which is what the keyboard itself sends.
+    public static let usages: [UInt32: String] = {
+        var out: [UInt32: String] = [
+            0x27: "0", 0x28: "enter", 0x29: "esc", 0x2A: "backspace", 0x2B: "tab", 0x2C: "space", 0x2D: "-", 0x2E: "=", 0x2F: "[", 0x30: "]", 0x31: "\\",
+            0x33: ";", 0x34: "'", 0x35: "`", 0x36: ",", 0x37: ".", 0x38: "/", 0x39: "caps", 0x4B: "page-up", 0x4C: "delete", 0x4E: "page-down",
+            0x4F: "right", 0x50: "left", 0x51: "down", 0x52: "up", 0xE0: "control", 0xE1: "shift", 0xE2: "option", 0xE3: "command",
+            0xE4: "right-control", 0xE5: "right-shift", 0xE6: "right-option", 0xE7: "right-command",
+        ]
+        for (i, letter) in "abcdefghijklmnopqrstuvwxyz".enumerated() { out[UInt32(4 + i)] = String(letter) }
+        for digit in 1...9 { out[UInt32(0x1D + digit)] = String(digit) }
+        return out
+    }()
+}
+
 /// Where each key's light is: its name, and its place counting along the rows.
 public struct KeyMap: Codable, Equatable, Sendable {
     public var places: [String: Int]
