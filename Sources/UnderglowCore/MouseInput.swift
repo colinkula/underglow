@@ -67,6 +67,8 @@ public final class MouseTap: @unchecked Sendable {
     private var events: CGEventMask = 0
     private var runLoop: CFRunLoop?
     private let onButton: @Sendable (Int64) -> Void
+    /// macOS switched the tap off, and it was switched on again. Runs on the tap's thread.
+    public var onInterruption: (@Sendable () -> Void)?
 
     /// `onButton` runs on the tap's thread and must return at once.
     public init(onButton: @escaping @Sendable (Int64) -> Void) { self.onButton = onButton }
@@ -92,6 +94,7 @@ public final class MouseTap: @unchecked Sendable {
             return true
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tap = lock.withLock({ self.tap }) { CGEvent.tapEnable(tap: tap, enable: true) }
+            onInterruption?()
         default: break
         }
         return false

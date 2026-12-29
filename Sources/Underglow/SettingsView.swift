@@ -264,6 +264,7 @@ private struct ModeSettings: View {
 
 private struct GeneralSettings: View {
     @ObservedObject var model: AppModel
+    @State private var marked = false
     var body: some View {
         Form {
             Toggle("Open at login", isOn: Binding(get: { model.opensAtLogin }, set: { model.setOpensAtLogin($0) }))
@@ -277,6 +278,22 @@ private struct GeneralSettings: View {
                 ForEach([10, 15, 20, 30], id: \.self) { Text("At \($0)%").tag($0) }
             }
             Toggle("Keyboard lights off when the display sleeps", isOn: $model.darkWithDisplay)
+            Section {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Something looked weird?")
+                    Text("Underglow keeps a log on this Mac for 14 days. It never records what you type.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                HStack {
+                    Button(marked ? "Marked" : "Mark This Moment") {
+                        model.markMoment()
+                        marked = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { marked = false }
+                    }
+                    .disabled(marked)
+                    Button("Show Log") { model.showLog() }
+                }
+            }
         }
         .formStyle(.grouped)
     }

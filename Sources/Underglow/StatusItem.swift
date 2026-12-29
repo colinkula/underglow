@@ -10,7 +10,6 @@ final class StatusItemController: NSObject {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let popover = NSPopover()
     private let model: AppModel
-    private let log = Logger(subsystem: "local.underglow", category: "ui")
     private var watching: AnyCancellable?
     private var settings: NSWindow?
     private var exerciseWindow: NSWindow?
@@ -37,7 +36,7 @@ final class StatusItemController: NSObject {
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
         let ms = Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e6
-        log.notice("panel opened in \(ms, format: .fixed(precision: 1)) ms")
+        model.note(.app, String(format: "panel opened in %.1f ms", ms))
         model.refreshBatteries()
         model.readMouseSettings()
     }

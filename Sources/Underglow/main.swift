@@ -20,7 +20,12 @@ MainActor.assumeIsolated {
     let status = StatusItemController(model: model)
     model.start()
     NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
-        MainActor.assumeIsolated { model.stopServer() }
+        MainActor.assumeIsolated { model.quit() }
     }
-    withExtendedLifetime(status) { app.run() }
+    // Being asked to stop, as an update does, is a normal quit too.
+    signal(SIGTERM, SIG_IGN)
+    let stop = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+    stop.setEventHandler { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+    stop.resume()
+    withExtendedLifetime((status, stop)) { app.run() }
 }

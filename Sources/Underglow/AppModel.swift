@@ -91,6 +91,10 @@ final class AppModel: ObservableObject {
     private var permissionTimer: Timer?
     private let defaults = UserDefaults.standard
     private let log = Logger(subsystem: "local.underglow", category: "app")
+    /// Nil until `start`, so previews and hardware checks write nothing.
+    private var journal: Journal?
+    private var lastLightsNote = ""
+    private var lastSlowNote = Date.distantPast
     private let keyboardWorker = AppModel.makeKeyboardWorker()
     private let mouseWorker = AppModel.makeMouseWorker()
     private var monitor: USBMonitor?
@@ -146,28 +150,47 @@ final class AppModel: ObservableObject {
     }
 
     func start() {
+        let journal = Journal()
+        let abrupt = journal.endedAbruptly()
+        self.journal = journal
+        let info = Bundle.main.infoDictionary
+        note(.app, "started, version \(info?["CFBundleShortVersionString"] as? String ?? "?") \(info?["UnderglowCommit"] as? String ?? "unknown build"), \(ProcessInfo.processInfo.operatingSystemVersionString)")
+        if abrupt { note(.app, "the last run ended without quitting: a crash, a forced quit or a power cut") }
+        keyboardWorker.onNote = { [weak self] text in MainActor.assumeIsolated { self?.note(.keyboard, text) } }
+        mouseWorker.onNote = { [weak self] text in MainActor.assumeIsolated { self?.note(.mouse, text) } }
+        mouseTap.onInterruption = { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.note(.mouse, "macOS paused the scrolling and button handling; switched it back on") } }
+        }
         keyboardWorker.onState = { [weak self] state in MainActor.assumeIsolated { self?.keyboardChanged(state) } }
         mouseWorker.onState = { [weak self] state in MainActor.assumeIsolated { self?.mouseChanged(state) } }
         keyboardWorker.onWrite = { [weak self] slot, ok, ms in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 if self.playerTimer == nil { self.log.info("light \(String(describing: slot), privacy: .public) ok=\(ok) \(ms, format: .fixed(precision: 1)) ms") }
-                if self.lightsWaiting == ok { self.lightsWaiting = !ok }
+                if self.lightsWaiting == ok {
+                    self.lightsWaiting = !ok
+                    self.note(.keyboard, ok ? "taking lights again" : "didn't take a change (\(slot), \(Int(ms)) ms); will try again")
+                }
+                self.noteSlow(.keyboard, slot, ok, ms)
             }
         }
         mouseWorker.onWrite = { [weak self] slot, ok, ms in
             MainActor.assumeIsolated {
                 self?.log.info("mouse \(String(describing: slot), privacy: .public) ok=\(ok) \(ms, format: .fixed(precision: 1)) ms")
+                if !ok { self?.note(.mouse, "didn't take a change (\(slot), \(Int(ms)) ms)") }
+                self?.noteSlow(.mouse, slot, ok, ms)
                 if !ok { self?.readMouseSettings() } // show what the mouse really has
             }
         }
         monitor = USBMonitor { [weak self] in MainActor.assumeIsolated { self?.scanSoon() } }
 
         let center = NSWorkspace.shared.notificationCenter
-        center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.scanSoon() } }
+        center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.note(.app, "Mac woke"); self?.scanSoon() } }
+        center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.note(.app, "Mac going to sleep") } }
         center.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.displayAsleep = false
+                self?.note(.app, "display on")
                 self?.updateMode()
                 self?.scanSoon()
             }
@@ -176,6 +199,7 @@ final class AppModel: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self, !self.displayAsleep else { return }
                 self.displayAsleep = true
+                self.note(.app, "display off")
                 if self.darkWithDisplay { self.keyboardWorker.write(.effect(.off, color: self.look.color), in: .effect) }
             }
         }
@@ -233,11 +257,13 @@ final class AppModel: ObservableObject {
         if let i = modes.firstIndex(where: { $0.id == activeMode }) { modes[i].look = next }
         ownsLights = true
         if borrower != nil { previewUntil = Date().addingTimeInterval(4) } // show it for a moment, then hand the lights back
-        updateLights(seconds: seconds)
+        // While something is dragged, only where it ends up is worth a line.
+        updateLights(seconds: seconds, noting: seconds > 0)
         // Dragging a slider changes this many times a second; save once it settles.
         pendingSave?.cancel()
         let save = DispatchWorkItem { [weak self] in
             self?.saveModes()
+            self?.noteLights()
         }
         pendingSave = save
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: save)
@@ -306,7 +332,7 @@ final class AppModel: ObservableObject {
                 let progress = Date().timeIntervalSince(start) / seconds
                 self.keyboardWorker.write(WakeAnimation.frame(progress, color: color, from: place ?? WakeAnimation.middle), in: .effect)
                 if progress >= 1 {
-                    self.log.notice("wake ring from \(place == nil ? "the middle" : "the key", privacy: .public)")
+                    self.note(.lights, "wake ring from \(place == nil ? "the middle" : "the key")")
                     self.stopAnimation()
                     // Every key holds `color` now. Go on from there.
                     _ = self.player.show(Scene(commands: WakeAnimation.frame(1, color: color), brightness: self.look.brightness, steady: color))
@@ -329,11 +355,11 @@ final class AppModel: ObservableObject {
                 guard let self else { return }
                 self.wakePlace = self.keyMap.places[name]
                 let late = self.awakeAt.map { Date().timeIntervalSince($0) * 1000 }
-                self.log.notice("first key arrived \(late.map { String(format: "%.0f ms after the keyboard answered", $0) } ?? "before the keyboard answered", privacy: .public)")
+                self.note(.keyboard, "first key arrived \(late.map { String(format: "%.0f ms after the keyboard answered", $0) } ?? "before the keyboard answered")")
                 if late == nil { self.keyboardWorker.checkAwake {} }
             }
         }
-        log.notice("listening for the waking key: \(self.firstKey.isListening)")
+        if !firstKey.isListening { note(.keyboard, "can't listen for the waking key") }
     }
 
     private func stopAnimation() { animationTimer?.invalidate(); animationTimer = nil }
@@ -366,13 +392,13 @@ final class AppModel: ObservableObject {
                 self.wakePlace = self.keyMap.places[name]
                 self.resting = false
                 self.quiet = false
-                self.log.notice("rest ended by a key")
+                self.note(.lights, "rest ended by a key")
                 self.playWake()
                 self.wakePlace = nil
             }
         }) else { return }
         resting = true
-        log.notice("resting")
+        note(.lights, "resting: no keys for a while, or Lights Out")
         guard animations, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return updateLights() }
         let start = Date(), from = Double(look.brightness)
         let timer = Timer(timeInterval: 1.0 / 20, repeats: true) { [weak self] _ in
@@ -488,7 +514,7 @@ final class AppModel: ObservableObject {
                 }
                 self.depthsWaiting = result == nil
                 if self.depthNote != note { self.depthNote = note }
-                if let r = result { self.log.notice("depths changed=\(r.changed) refused=\(r.refused) \(Date().timeIntervalSince(start) * 1000, format: .fixed(precision: 0)) ms") }
+                if let r = result { if r.changed + r.refused > 0 { self.note(.keyboard, "press depth: \(r.changed) keys changed, \(r.refused) refused, \(Int(Date().timeIntervalSince(start) * 1000)) ms") } }
             }
         }
     }
@@ -584,13 +610,14 @@ final class AppModel: ObservableObject {
         activeMode = mode.id
         look = mode.look
         ownsLights = true
-        log.notice("mode changed")
+        note(.lights, "mode \(mode.name) (\(chosenMode == nil ? "automatic" : "chosen"))")
         updateLights(seconds: 2)
     }
 
     /// Everything the keyboard should show right now: a borrower's lights, or the person's own.
     /// `seconds` is how long the change takes; 0 is at once.
-    private func updateLights(seconds: Double = 0.9) {
+    private func updateLights(seconds: Double = 0.9, noting: Bool = true) {
+        defer { if noting { noteLights(seconds) } }
         let now = Date()
         leases.expire(now: now)
         let previewing = previewUntil > now
@@ -634,13 +661,71 @@ final class AppModel: ObservableObject {
         do {
             try server.start()
             self.server = server
-        } catch { log.error("API didn't start: \(error.localizedDescription, privacy: .public)") }
+        } catch { note(.api, "didn't start: \(error.localizedDescription)") }
     }
 
-    func stopServer() { server?.stop() }
+    func quit() {
+        server?.stop()
+        journal?.write(.app, "quit")
+        journal?.flush()
+    }
+
+    // MARK: Log
+
+    /// Never pass which key was pressed, or anything another program wrote.
+    func note(_ area: Journal.Area, _ text: String) {
+        guard let journal else { return }
+        log.notice("\(area.rawValue, privacy: .public): \(text, privacy: .public)")
+        journal.write(area, text)
+    }
+
+    private func noteSlow(_ area: Journal.Area, _ slot: Slot, _ ok: Bool, _ ms: Double) {
+        guard ok, ms > 250, Date().timeIntervalSince(lastSlowNote) > 10 else { return }
+        lastSlowNote = Date()
+        note(area, "slow: \(slot) took \(Int(ms)) ms")
+    }
+
+    /// Whose lights are on and what they are, once per change.
+    private func noteLights(_ seconds: Double? = nil) {
+        guard journal != nil else { return }
+        let text = lightsNow
+        guard text != lastLightsNote else { return }
+        lastLightsNote = text
+        note(.lights, text + (seconds.map { $0 > 0 ? String(format: ", over %.1f s", $0) : "" } ?? ""))
+    }
+
+    private var lightsNow: String {
+        if let exercise, !exercise.isDone { return "learning the keys" }
+        if displayAsleep { return "display off: \(darkWithDisplay ? "dark" : "left as they were")" }
+        if previewUntil <= Date(), let top = visibleLease { return "\(top.app) \(top.session.prefix(8)): \(top.label)" }
+        if resting { return "dark while resting" }
+        guard ownsLights else { return "the keyboard's own" }
+        return "yours: \(look.label)"
+    }
+
+    /// For the button in Settings: marks this moment, with how things stand.
+    func markMoment() {
+        func device(_ s: DeviceState) -> String { "\(s.connection) \(s.battery.map { "\($0.percent)%\($0.isCharging ? " charging" : "")" } ?? "no battery reading")" }
+        note(.mark, "SOMETHING LOOKED WEIRD. lights: \(lightsNow); mode: \(modes.first { $0.id == activeMode }?.name ?? "none"); keyboard: \(device(keyboard)); mouse: \(device(mouse)); moving=\(playerTimer != nil) animating=\(animationTimer != nil) waiting=\(lightsWaiting) scrolling blocked=\(scrollingBlocked)")
+    }
+
+    func showLog() {
+        journal?.flush()
+        NSWorkspace.shared.open(Journal.folder)
+    }
+
+    private func answer(_ request: HTTPRequest) -> Answer {
+        let answer = respond(request)
+        // The status, not the request: a refused one can hold anything.
+        if answer.status >= 400 {
+            let app = request.path.count == 4 && Leases.isValidName(request.path[2]) ? request.path[2] : "a program"
+            note(.api, "refused \(app): \(answer.status)")
+        }
+        return answer
+    }
 
     /// Lights and status only. Nothing here can reach scrolling, saved settings or raw commands.
-    private func answer(_ request: HTTPRequest) -> Answer {
+    private func respond(_ request: HTTPRequest) -> Answer {
         let now = Date()
         requestTimes.removeAll { $0 < now.addingTimeInterval(-1) }
         guard requestTimes.count < 100 else { return Answer(429, ["error": "Too many requests. Slow down."]) }
@@ -654,6 +739,7 @@ final class AppModel: ObservableObject {
         let (app, session) = (request.path[2], request.path[3])
         switch request.method {
         case "DELETE":
+            if leases.label(app: app, session: session) != nil { note(.api, "\(app) \(session.prefix(8)) gave the lights back") }
             leases.remove(app: app, session: session)
             updateLights()
             return Answer(200, ["ok": true])
@@ -661,9 +747,12 @@ final class AppModel: ObservableObject {
             guard Leases.isValidName(app) else { return Answer(400, ["error": "Names use letters, numbers, dots, dashes and underscores, up to 64."]) }
             guard apps[app] ?? true else { return Answer(403, ["error": "\(app) is turned off in Underglow's settings."]) }
             guard let wanted = try? JSONDecoder().decode(LightRequest.self, from: request.body) else { return Answer(400, ["error": "The body isn't valid. See docs/API.md."]) }
+            let before = leases.label(app: app, session: session)
             do { try leases.put(wanted, app: app, session: session, map: keyMap, now: now) } catch let error as APIError {
                 return Answer(error.status, ["error": error.message])
             } catch { return Answer(500, ["error": "Something went wrong."]) }
+            // Renewals aren't news.
+            if let label = leases.label(app: app, session: session), label != before { note(.api, "\(app) \(session.prefix(8)) asked for \(label), \(Int(wanted.seconds ?? 30)) s") }
             if apps[app] == nil, apps.count < 50 { apps[app] = true }
             updateLights()
             return Answer(200, ["ok": true])
@@ -673,6 +762,7 @@ final class AppModel: ObservableObject {
 
     func setApp(_ app: String, allowed: Bool) {
         apps[app] = allowed
+        note(.settings, "\(app) \(allowed ? "may" : "may not") use the lights")
         if !allowed { leases.removeAll(app: app); updateLights() }
     }
 
@@ -795,22 +885,23 @@ final class AppModel: ObservableObject {
 
     private func keyboardChanged(_ state: DeviceState) {
         let cameBack = state.connection == .ready && keyboard.connection != .ready
+        let oldBattery = keyboard.battery
         keyboard = state
         watchForSleep()
         if state.connection != .ready, awaySince == nil {
             awaySince = Date()
-            log.notice("keyboard stopped answering")
+            note(.keyboard, "stopped answering (\(state.connection))")
         }
         if state.connection == .asleep, resting || !firstKey.isListening { resting = false; quiet = false; awakeAt = nil; listenForWakeKey() }
         if state.connection == .missing || state.connection == .needsPermission { endRest() }
         if cameBack {
-            log.notice("keyboard is back")
+            note(.keyboard, "answering")
             let now = Date()
             awakeAt = now
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self, self.awakeAt == now else { return }
-                    if self.firstKey.isListening { self.log.notice("no key arrived within 3 s of waking") }
+                    if self.firstKey.isListening { self.note(.keyboard, "no key arrived within 3 s of waking") }
                     self.firstKey.stop()
                     self.wakePlace = nil
                 }
@@ -823,19 +914,21 @@ final class AppModel: ObservableObject {
             awaySince = nil
             if reallyAway { playWake() } else { updateLights() }
         }
-        if let battery = state.battery { log.notice("keyboard battery \(battery.percent)% charging=\(battery.isCharging) drawing=\(self.playerTimer != nil) resting=\(self.resting)") }
+        if let battery = state.battery, battery != oldBattery { note(.keyboard, "battery \(battery.percent)% charging=\(battery.isCharging) drawing=\(playerTimer != nil) resting=\(resting)") }
         if let battery = state.battery, keyboardAlert.shouldWarn(battery, threshold: alertThreshold) { warn("Keyboard", battery) }
     }
 
     private func mouseChanged(_ state: DeviceState) {
         let cameBack = state.connection == .ready && mouse.connection != .ready
+        if state.connection != mouse.connection { note(.mouse, cameBack ? "answering" : "stopped answering (\(state.connection))") }
+        if let battery = state.battery, battery != mouse.battery { note(.mouse, "battery \(battery.percent)% charging=\(battery.isCharging)") }
         mouse = state
         if cameBack { readMouseSettings() }
-        if let battery = state.battery { log.notice("mouse battery \(battery.percent)% charging=\(battery.isCharging)") }
         if let battery = state.battery, mouseAlert.shouldWarn(battery, threshold: alertThreshold) { warn("Mouse", battery) }
     }
 
     private func warn(_ device: String, _ battery: Battery) {
+        note(.app, "low battery alert for the \(device.lowercased()) at \(battery.percent)%")
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert]) { granted, _ in
             guard granted else { return }
@@ -854,7 +947,7 @@ final class AppModel: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self, let reply, self.pendingDPI == nil else { return }
                 let value = Int(reply[1]) << 8 | Int(reply[2])
-                if DPISteps.range.contains(value), self.dpi != value { self.dpi = value }
+                if DPISteps.range.contains(value), self.dpi != value { self.dpi = value; self.note(.mouse, "speed is \(value) DPI") }
             }
         }
         mouseWorker.read(.dpiSteps) { [weak self] reply in
@@ -874,6 +967,7 @@ final class AppModel: ObservableObject {
         let save = DispatchWorkItem { [weak self] in
             self?.pendingDPI = nil
             self?.mouseWorker.write(.setDPI(value, keep: true), in: .dpi)
+            self?.note(.settings, "mouse speed set to \(value) DPI")
         }
         pendingDPI = save
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: save)
@@ -918,7 +1012,7 @@ final class AppModel: ObservableObject {
         let rules = MouseTap.Rules(scroll: rule, buttons: buttons)
         let working = rules.doesNothing || AXIsProcessTrusted()
         scrollingBlocked = !(mouseTap.set(working ? rules : MouseTap.Rules()) && working)
-        log.notice("scrolling flip=\(rule.flip) lines=\(rule.linesPerClick ?? 0) buttons=\(buttons.count) blocked=\(self.scrollingBlocked)")
+        note(.mouse, "scrolling flip=\(rule.flip) lines=\(rule.linesPerClick ?? 0) buttons=\(buttons.count) blocked=\(scrollingBlocked)")
         // macOS doesn't say when Accessibility is allowed, so look once a second, only while waiting.
         if !scrollingBlocked {
             permissionTimer?.invalidate()
@@ -943,7 +1037,7 @@ final class AppModel: ObservableObject {
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.macrazer.menubar").contains { !$0.isTerminated }
         guard running != macRazerRunning else { return }
         macRazerRunning = running
-        log.notice("MacRazer running: \(running)")
+        note(.app, "MacRazer running: \(running)")
     }
 
     func quitMacRazer() {

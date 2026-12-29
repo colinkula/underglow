@@ -73,6 +73,9 @@ public final class DeviceWorker: @unchecked Sendable {
     /// A write finished: whether the device took it, and how long it took from request to reply.
     public var onWrite: ((Slot, Bool, Double) -> Void)?
 
+    /// Something worth recording that changes nothing on screen.
+    public var onNote: ((String) -> Void)?
+
     private let queue: DispatchQueue
     private let open: () -> OpenResult
     private let transactionIDs: [UInt8]
@@ -88,6 +91,7 @@ public final class DeviceWorker: @unchecked Sendable {
     private var state = DeviceState()
     private var published: DeviceState?
     private var batteryReadAt = Date.distantPast
+    private var ignored: Battery?
     private var confirmed: [Slot: [Command]] = [:]
 
     public init(label: String, transactionIDs: [UInt8], open: @escaping () -> OpenResult) {
@@ -268,7 +272,13 @@ public final class DeviceWorker: @unchecked Sendable {
         guard let charging = send(.charging), charging.status == .ok else { return }
         guard let battery = Battery(raw: level.arguments[1], charging: charging.arguments[1] != 0) else { return }
         let now = Date()
-        if let last = state.battery, !battery.canFollow(last, after: now.timeIntervalSince(batteryReadAt)) { return }
+        if let last = state.battery, !battery.canFollow(last, after: now.timeIntervalSince(batteryReadAt)) {
+            let note = "ignored an impossible battery reading: \(battery.percent)% charging=\(battery.isCharging), was \(last.percent)%"
+            if ignored != battery { DispatchQueue.main.async { self.onNote?(note) } }
+            ignored = battery
+            return
+        }
+        ignored = nil
         state.battery = battery
         batteryReadAt = now
     }

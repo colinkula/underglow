@@ -81,6 +81,7 @@ A mode is a named set of lights and when it turns on: at set times, with certain
 | Another program posing as Underglow to get its permissions | The signing key is locked; its password is in the login keychain and macOS asks Colin each time it's used. The hardened runtime blocks code injection |
 | Floods or bad input | Limits on size, rate, number of requests and how long they last; strict checks |
 | The scroll feature seeing too much | It receives scroll events and chosen mouse buttons only, never the keyboard; nothing is logged; on any fault, scrolling goes back to normal |
+| The log giving something away | Events only: never keys pressed, text, prompts, or which app is in front. Only this user can open it, it stays on this Mac, and the API can't read it |
 | Damaging the keyboard | Allowlist of commands; temporary memory first; saved profiles need Colin's OK; no firmware |
 
 ### Can a program using the API get Underglow's permissions?
@@ -114,6 +115,7 @@ Each one ends with something usable, tested on the real devices.
   - So for short breaks the lights rest instead: they go out after 5 minutes without typing while the keyboard stays awake, and the ring starts from the exact key. Real sleep comes much later. Other apps can still use the lights while resting.
 - [x] **6e. Light speed:** at the middle of the slider the keyboard runs its own Breathe and Spectrum. Anywhere else Underglow draws them, up to 40 steps a second and never faster than one pulse a second. It draws pictures, because the keyboard accepts a fast stream of solid effects but doesn't show them. Still to measure: keyboard battery (each reading is logged with whether it was drawing). The ring has its own speed in Settings; Claude's pulses stay fixed.
 - [x] **6f. Charging:** a bolt in the menu bar and "Charging" in the panel. While someone is at the Mac, Underglow asks about the cable every 5 s (keyboard) or 15 s (mouse). The keyboard sometimes claims a false "100%, not charging", so rises faster than about 2% a minute aren't believed.
+- [x] **6g. Log:** what happened, in `~/Library/Logs/Underglow` for 14 days, with `underglow log` to look up a moment and a button in Settings to mark one. See docs/API.md.
 - [x] **6f. Smooth changes:** steady colors blend; moving effects dip to dark and come back; modes take a second. Only rows that changed are sent, which cut a drawn step from 59 to 12 ms (40 a second).
 - **6c. On hold:** key remapping (Colin decided against it for now), Rapid Trigger, Snap Tap, the dial, saved profiles.
 

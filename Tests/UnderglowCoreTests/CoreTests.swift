@@ -695,3 +695,87 @@ final class FakeKeyboard: DeviceLink {
         }
     }
 }
+
+@Suite struct JournalTests {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("journal-\(UUID().uuidString)")
+    let noon = Journal.moment("2026-12-29 12:00")!
+
+    @Test func writesPrivateFilesAndFindsAMoment() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let journal = Journal(folder: folder)
+        journal.write(.lights, "early", at: noon.addingTimeInterval(-3600))
+        journal.write(.lights, "wanted", at: noon)
+        journal.write(.mouse, "other", at: noon)
+        journal.write(.lights, "next day", at: noon.addingTimeInterval(86400))
+        journal.flush()
+        let found = Journal.lines(from: noon.addingTimeInterval(-600), to: noon.addingTimeInterval(600), in: folder)
+        #expect(found == ["2026-12-29 12:00:00.000 [lights] wanted", "2026-12-29 12:00:00.000 [mouse] other"])
+        #expect(Journal.lines(from: .distantPast, to: .distantFuture, area: .mouse, in: folder).isEmpty == false)
+        #expect(Journal.days(in: folder).count == 2)
+        let mode = { (path: String) in try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int }
+        #expect(try mode(folder.path) == 0o700)
+        #expect(try mode(folder.appendingPathComponent("2026-12-29.log").path) == 0o600)
+    }
+
+    @Test func otherProgramsCannotFakeLines() {
+        #expect(!Journal.oneLine("a\n2026-12-29 [app] fake\r\u{2028}\u{1B}[31m").contains { $0.isNewline || $0 == "\u{1B}" })
+        #expect(Journal.oneLine(String(repeating: "x", count: 5000)).count == 400)
+    }
+
+    @Test func keepsTwoWeeksAndNothingElseIsTouched() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let mine = folder.appendingPathComponent("notes.txt")
+        try "keep".write(to: mine, atomically: true, encoding: .utf8)
+        let journal = Journal(folder: folder)
+        for day in 0..<20 { journal.write(.app, "x", at: noon.addingTimeInterval(Double(day) * 86400)) }
+        journal.flush()
+        #expect(Journal.days(in: folder).count == Journal.daysKept)
+        #expect(FileManager.default.fileExists(atPath: mine.path))
+    }
+
+    @Test func floodsAreCut() {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let journal = Journal(folder: folder)
+        for i in 0..<1000 { journal.write(.lights, "n\(i)", at: noon) }
+        journal.write(.mark, "still here", at: noon)
+        journal.write(.lights, "later", at: noon.addingTimeInterval(11))
+        journal.flush()
+        let lines = Journal.lines(from: .distantPast.addingTimeInterval(0), to: noon.addingTimeInterval(60), in: folder)
+        #expect(lines.count == 33)
+        #expect(lines.contains { $0.contains("970 more") })
+        #expect(lines.contains { $0.contains("still here") })
+    }
+
+    @Test func aDayHasALargestSize() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let journal = Journal(folder: folder, largestDay: 2000)
+        for i in 0..<200 { journal.write(.lights, String(repeating: "y", count: 80), at: noon.addingTimeInterval(Double(i) * 11)) }
+        journal.write(.mark, "still here", at: noon.addingTimeInterval(9999))
+        journal.flush()
+        let text = try String(contentsOf: folder.appendingPathComponent("2026-12-29.log"), encoding: .utf8)
+        #expect(text.utf8.count < 2300)
+        #expect(text.components(separatedBy: "log is full").count == 2)
+        #expect(text.contains("still here"))
+    }
+
+    @Test func noticesACrash() {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let journal = Journal(folder: folder)
+        #expect(!journal.endedAbruptly())
+        journal.write(.app, "started", at: noon)
+        journal.flush()
+        #expect(journal.endedAbruptly())
+        journal.write(.app, "quit", at: noon)
+        journal.flush()
+        #expect(!journal.endedAbruptly())
+    }
+
+    @Test func understandsTimes() {
+        #expect(Journal.moment("12:00", now: noon) == noon)
+        #expect(Journal.moment("12pm", now: noon) == noon)
+        #expect(Journal.moment("12:01", now: noon) == noon.addingTimeInterval(60 - 86400))
+        #expect(Journal.moment("3:04pm", now: noon) == Journal.moment("2026-12-28 15:04"))
+        #expect(Journal.moment("soon", now: noon) == nil)
+    }
+}

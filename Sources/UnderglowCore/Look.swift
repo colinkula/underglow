@@ -24,6 +24,13 @@ public struct Look: Codable, Equatable, Sendable {
                   speed: try c.decodeIfPresent(Double.self, forKey: .speed) ?? Look.standardSpeed)
     }
 
+    /// For the log.
+    public var label: String {
+        let color = effect.usesColor ? String(format: " #%02X%02X%02X", color.red, color.green, color.blue) : ""
+        let speed = effect == .solid || effect == .off ? "" : " speed \(Int((speed * 100).rounded()))%"
+        return "\(effect.rawValue)\(color) brightness \(brightness)%\(speed)"
+    }
+
     public var effectCommand: Command { .effect(effect, color: color, speed: speed) }
     public var brightnessCommand: Command { .brightness(percent: brightness) }
 }

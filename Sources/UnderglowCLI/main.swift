@@ -12,6 +12,7 @@ Use the keyboard lights through Underglow.
   underglow clear                                give the lights back
   underglow run -- <command>                     blue while it runs, then green or red
   underglow status [--json]
+  underglow log [--around 3:04pm] [--last 2h] [--only lights]   what happened, from Underglow's log
 
 Every light command takes --app <name> and --session <name>, so projects don't replace each other.
 Colors: #RRGGBB or white, red, orange, amber, yellow, green, blue, purple, pink.
@@ -24,8 +25,8 @@ func fail(_ message: String, code: Int32 = 64) -> Never {
 }
 
 func seconds(_ text: String) -> Double? {
-    let unit: Double = text.hasSuffix("h") ? 3600 : text.hasSuffix("m") ? 60 : 1
-    return Double(text.last.map { "smh".contains($0) } == true ? String(text.dropLast()) : text).map { $0 * unit }
+    let unit: Double = text.hasSuffix("d") ? 86400 : text.hasSuffix("h") ? 3600 : text.hasSuffix("m") ? 60 : 1
+    return Double(text.last.map { "smhd".contains($0) } == true ? String(text.dropLast()) : text).map { $0 * unit }
 }
 
 @discardableResult
@@ -59,6 +60,7 @@ if verb == "claude" {
 
 var request = LightRequest()
 var rest: String?
+var around: String?, last: Double?, only: String?
 var app = "command", session = "main", json = false, plain: [String] = [], child: [String] = []
 while !arguments.isEmpty {
     let word = arguments.removeFirst()
@@ -81,6 +83,11 @@ while !arguments.isEmpty {
         guard let length = seconds(text) else { fail("--for needs a time, like 30s or 5m.") }
         request.seconds = length
     case "--json": json = true
+    case "--around": around = value()
+    case "--only": only = value()
+    case "--last":
+        guard let length = seconds(value()) else { fail("--last needs a time, like 30m or 2h.") }
+        last = length
     default:
         guard !word.hasPrefix("--") else { fail("There's no option called \(word). Try: underglow help") }
         plain.append(word)
@@ -121,6 +128,17 @@ case "status":
     line("Keyboard", status.keyboard)
     line("Mouse", status.mouse)
     print("Lights: \(status.lights)")
+case "log":
+    // Reads the files, so it works when Underglow isn't running and the API never has to share them.
+    let area = only.flatMap(Journal.Area.init(rawValue:))
+    guard only == nil || area != nil else { fail("--only takes one of: \(Journal.Area.allCases.map(\.rawValue).joined(separator: ", ")).") }
+    var from = Date().addingTimeInterval(-(last ?? 3600)), to = Date()
+    if let around {
+        guard let moment = Journal.moment(around) else { fail("--around needs a time, like 3:04pm or \"2026-12-29 15:04\".") }
+        (from, to) = (moment.addingTimeInterval(-(last ?? 600)), moment.addingTimeInterval(last ?? 600))
+    }
+    let lines = Journal.lines(from: from, to: to, area: area)
+    print(lines.isEmpty ? "Nothing was logged then." : lines.joined(separator: "\n"))
 case "run":
     guard !child.isEmpty else { fail("Say what to run: underglow run -- npm test") }
     if session == "main" { session = "run-\(getpid())" }

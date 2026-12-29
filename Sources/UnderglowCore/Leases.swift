@@ -18,6 +18,14 @@ public struct LightRequest: Codable, Equatable, Sendable {
     }
 }
 
+extension LightRequest {
+    /// Leaves out what changes many times a second, so an animation is one line in the log.
+    var label: String {
+        let what = keys != nil ? "single keys" : progress != nil ? "progress bar" : "\((effect ?? .solid).rawValue) \(color ?? "white")"
+        return alert == true ? "alert, " + what : what
+    }
+}
+
 public struct APIError: Error, Equatable {
     public let status: Int
     public let message: String
@@ -48,6 +56,8 @@ public struct Leases {
         /// The color, if it's one steady color on every key.
         public let steady: RGB?
         public let isAlert: Bool
+        /// What was asked for, for the log.
+        public let label: String
         public let ends: Date
         let order: Int
     }
@@ -94,9 +104,11 @@ public struct Leases {
         let isAlert = request.alert ?? false
         if old == nil || old!.isAlert != isAlert { count += 1 }
         leases.append(Lease(app: app, session: session, commands: commands,
-                            steady: request.keys == nil && request.progress == nil && (request.effect ?? .solid) == .solid ? color : nil, isAlert: isAlert, ends: now.addingTimeInterval(seconds),
+                            steady: request.keys == nil && request.progress == nil && (request.effect ?? .solid) == .solid ? color : nil, isAlert: isAlert, label: request.label, ends: now.addingTimeInterval(seconds),
                             order: old != nil && old!.isAlert == isAlert ? old!.order : count))
     }
+
+    public func label(app: String, session: String) -> String? { leases.first { $0.app == app && $0.session == session }?.label }
 
     public mutating func remove(app: String, session: String) { leases.removeAll { $0.app == app && $0.session == session } }
     public mutating func removeAll(app: String) { leases.removeAll { $0.app == app } }

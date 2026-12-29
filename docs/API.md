@@ -57,6 +57,18 @@ Limits: 100 requests a second and 32 active requests, shared by all apps. Aim fo
 ## Who gets the lights
 Alerts first, then the newest request, then the lights chosen in Underglow. Renewing a request keeps its place.
 
+## When something looks wrong
+Underglow keeps a log of what happened on this Mac: whose lights came on and when, mode changes, devices sleeping and waking, battery readings (and ones it ignored), refused requests, slow or failed changes, starts and crashes.
+
+```sh
+underglow log                          # the last hour
+underglow log --around 3:04pm          # 10 minutes either side; also "2026-12-29 15:04"
+underglow log --around 3pm --last 30m  # 30 minutes either side
+underglow log --last 14d --only mark   # moments marked in Settings › General › Mark This Moment
+```
+
+`--only` takes app, keyboard, mouse, lights, api, settings or mark. Files are in `~/Library/Logs/Underglow`, one a day, kept for 14 days, at most about 2 MB each. A light that changes many times a second is one line. Programs can't read the log through the socket.
+
 ## Rules for projects
 1. Lights must be optional. If Underglow isn't there, carry on without an error.
 2. Never wait on it: send and move on, with a short timeout.

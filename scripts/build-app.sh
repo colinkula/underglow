@@ -14,6 +14,9 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers"
 cp "$(swift build -c release --show-bin-path)/Underglow" "$APP/Contents/MacOS/"
 cp "$(swift build -c release --show-bin-path)/UnderglowCLI" "$APP/Contents/Helpers/underglow"
 cp Packaging/Info.plist "$APP/Contents/"
+# For the log: which version was running when something happened.
+COMMIT="$(git rev-parse --short HEAD)$([ -z "$(git status --porcelain)" ] || echo " with changes")"
+plutil -insert UnderglowCommit -string "$COMMIT" "$APP/Contents/Info.plist"
 echo "macOS will ask to use \"Underglow signing\". Enter your Mac password and click Allow (not Always Allow)."
 # Work on a fresh copy each time. macOS can get stuck refusing the right password for a keychain
 # after someone cancels its prompt, and a copy isn't affected.
