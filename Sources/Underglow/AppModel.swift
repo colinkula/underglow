@@ -95,6 +95,8 @@ final class AppModel: ObservableObject {
     private let mouseWorker = AppModel.makeMouseWorker()
     private var monitor: USBMonitor?
     private var timer: Timer?
+    private var chargingTimer: Timer?
+    private var chargingChecks = 0
     private var appsWatch: NSKeyValueObservation?
     private var pendingScan: DispatchWorkItem?
     private var pendingSave: DispatchWorkItem?
@@ -198,6 +200,10 @@ final class AppModel: ObservableObject {
         timer.tolerance = 10
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+        let charging = Timer(timeInterval: 5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.checkCharging() } }
+        charging.tolerance = 1
+        RunLoop.main.add(charging, forMode: .common)
+        chargingTimer = charging
 
         DistributedNotificationCenter.default().addObserver(forName: .init("SwipeScrollDirectionDidChangeNotification"), object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateScrolling() }
@@ -740,6 +746,14 @@ final class AppModel: ObservableObject {
         mouseWorker.refreshBattery()
     }
 
+    /// Only while someone is at the Mac, like every other question (see `tick`).
+    private func checkCharging() {
+        guard Self.idle < 30, !displayAsleep, !wasAway else { return }
+        chargingChecks += 1
+        keyboardWorker.checkCharging()
+        if chargingChecks % 3 == 0 { mouseWorker.checkCharging() }
+    }
+
     /// Plugging in one device sends several events, so wait for them to settle.
     private func scanSoon() {
         pendingScan?.cancel()
@@ -774,7 +788,8 @@ final class AppModel: ObservableObject {
             if lightsWaiting { updateLights() }
             // Someone is at the Mac, so a sleeping device may just have woken up.
             let asleep = mouse.connection == .asleep // the keyboard has its own watch
-            if Date().timeIntervalSince(lastBatteryRead) > (asleep ? 25 : 300) { refreshBatteries() }
+            let charging = keyboard.battery?.isCharging == true || mouse.battery?.isCharging == true
+            if Date().timeIntervalSince(lastBatteryRead) > (asleep ? 25 : charging ? 55 : 300) { refreshBatteries() }
         }
     }
 
@@ -816,6 +831,7 @@ final class AppModel: ObservableObject {
         let cameBack = state.connection == .ready && mouse.connection != .ready
         mouse = state
         if cameBack { readMouseSettings() }
+        if let battery = state.battery { log.notice("mouse battery \(battery.percent)% charging=\(battery.isCharging)") }
         if let battery = state.battery, mouseAlert.shouldWarn(battery, threshold: alertThreshold) { warn("Mouse", battery) }
     }
 

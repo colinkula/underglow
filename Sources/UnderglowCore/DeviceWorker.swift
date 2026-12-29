@@ -24,6 +24,12 @@ public struct Battery: Equatable, Sendable {
         guard raw > 0 else { return nil }
         self.init(percent: Int((Double(raw) / 2.55).rounded()), isCharging: charging)
     }
+
+    /// Around charging, the keyboard sometimes claims 100% when it's far from full. No battery
+    /// gains more than about 2% a minute, so a faster rise isn't believed.
+    public func canFollow(_ last: Battery, after seconds: Double) -> Bool {
+        Double(percent - last.percent) <= 5 + max(0, seconds) / 60 * 2
+    }
 }
 
 public enum Connection: Equatable, Sendable {
@@ -81,6 +87,7 @@ public final class DeviceWorker: @unchecked Sendable {
     private var transactionID: UInt8 = 0
     private var state = DeviceState()
     private var published: DeviceState?
+    private var batteryReadAt = Date.distantPast
     private var confirmed: [Slot: [Command]] = [:]
 
     public init(label: String, transactionIDs: [UInt8], open: @escaping () -> OpenResult) {
@@ -102,6 +109,15 @@ public final class DeviceWorker: @unchecked Sendable {
 
     public func refreshBattery() {
         queue.async { self.readBattery() }
+    }
+
+    /// Notices a charging cable quickly: one small question, and the level only if the answer changed.
+    public func checkCharging() {
+        queue.async {
+            guard self.link != nil, self.state.connection == .ready, let last = self.state.battery else { return }
+            guard let reply = self.send(.charging) else { return self.publish() }
+            if reply.status == .ok, (reply.arguments[1] != 0) != last.isCharging { self.readBattery() }
+        }
     }
 
     /// Drops the old connection and opens the device again: after a plug, unplug or wake.
@@ -250,9 +266,11 @@ public final class DeviceWorker: @unchecked Sendable {
         // Someone may be dragging a slider: let that through between the two reads.
         if !lock.withLock({ pending.isEmpty }) { drainWrites() }
         guard let charging = send(.charging), charging.status == .ok else { return }
-        if let battery = Battery(raw: level.arguments[1], charging: charging.arguments[1] != 0) {
-            state.battery = battery
-        }
+        guard let battery = Battery(raw: level.arguments[1], charging: charging.arguments[1] != 0) else { return }
+        let now = Date()
+        if let last = state.battery, !battery.canFollow(last, after: now.timeIntervalSince(batteryReadAt)) { return }
+        state.battery = battery
+        batteryReadAt = now
     }
 
     private func publish() {

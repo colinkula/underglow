@@ -87,9 +87,9 @@ final class StatusItemController: NSObject {
     static func title(keyboard: DeviceState, mouse: DeviceState, style: MenuBarStyle) -> NSAttributedString {
         let out = NSMutableAttributedString()
         let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        func add(_ symbol: String, _ text: String) {
+        func add(_ symbol: String, _ text: String, size: CGFloat = 12) {
             let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)!
-                .withSymbolConfiguration(.init(pointSize: 12, weight: .regular))!
+                .withSymbolConfiguration(.init(pointSize: size, weight: .regular))!
             image.isTemplate = true
             let attachment = NSTextAttachment()
             attachment.image = image
@@ -102,7 +102,9 @@ final class StatusItemController: NSObject {
             add("keyboard", "")
         } else {
             for (index, (symbol, state)) in shown.enumerated() {
-                add(symbol, " \(state.battery!.percent)%" + (index < shown.count - 1 ? "  " : ""))
+                let gap = index < shown.count - 1 ? "  " : ""
+                add(symbol, " \(state.battery!.percent)%" + (state.battery!.isCharging ? "" : gap))
+                if state.battery!.isCharging { add("bolt.fill", gap, size: 9) }
             }
         }
         out.addAttribute(.font, value: font, range: NSRange(location: 0, length: out.length))
@@ -110,7 +112,7 @@ final class StatusItemController: NSObject {
     }
 
     static func spoken(keyboard: DeviceState, mouse: DeviceState) -> String {
-        let parts = [("Keyboard", keyboard), ("mouse", mouse)].compactMap { name, state in state.battery.map { "\(name) \($0.percent) percent" } }
+        let parts = [("Keyboard", keyboard), ("mouse", mouse)].compactMap { name, state in state.battery.map { "\(name) \($0.percent) percent\($0.isCharging ? ", charging" : "")" } }
         return "Underglow" + (parts.isEmpty ? "" : ": " + parts.joined(separator: ", "))
     }
 }

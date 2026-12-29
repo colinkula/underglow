@@ -8,6 +8,7 @@ final class FakeLink: DeviceLink {
     let id: UInt8
     var silent = false
     var level: UInt8 = 229
+    var charging = true
     var sent: [[UInt8]] = []
     var closed = false
     var onExchange: (() -> Void)?
@@ -19,7 +20,7 @@ final class FakeLink: DeviceLink {
         var out = request
         out[0] = request[1] == id ? 2 : 4
         if request[6] == 7, request[7] == 0x80 { out[9] = level }
-        if request[6] == 7, request[7] == 0x84 { out[9] = 1 }
+        if request[6] == 7, request[7] == 0x84 { out[9] = charging ? 1 : 0 }
         out[88] = Wire.checksum(out)
         return Reply(bytes: out)
     }
@@ -91,6 +92,14 @@ func worker(_ link: FakeLink, ids: [UInt8] = [0x80]) -> DeviceWorker {
         #expect(Battery(raw: 255, charging: false)?.percent == 100)
         #expect(Battery(raw: 0, charging: false) == nil)
     }
+
+    @Test func impossibleRisesAreNotBelieved() {
+        let low = Battery(percent: 28, isCharging: true), full = Battery(percent: 100, isCharging: false)
+        #expect(!full.canFollow(low, after: 8 * 60)) // seen on the real keyboard
+        #expect(full.canFollow(low, after: 3 * 3600)) // charged while nobody was looking
+        #expect(full.canFollow(Battery(percent: 98, isCharging: true), after: 5))
+        #expect(low.canFollow(full, after: 0)) // a false 100% is corrected at once
+    }
 }
 
 @Suite struct Worker {
@@ -134,6 +143,32 @@ func worker(_ link: FakeLink, ids: [UInt8] = [0x80]) -> DeviceWorker {
         w.write(.brightness(percent: 40), in: .brightness)
         w.waitUntilIdle()
         #expect(link.writes.last?[1] == 0x1F)
+    }
+
+    @Test func noticesTheCableWithOneQuestion() async {
+        let link = FakeLink()
+        link.charging = false
+        let w = worker(link)
+        let states = Box<[DeviceState]>([])
+        w.onState = { states.value.append($0) }
+        w.refreshBattery()
+        w.waitUntilIdle()
+        let before = link.sent.count
+        w.checkCharging()
+        w.waitUntilIdle()
+        #expect(link.sent.count - before == 1)
+        link.charging = true
+        w.checkCharging()
+        w.waitUntilIdle()
+        // A false 100% on the way doesn't replace what's known.
+        (link.level, link.charging) = (102, true)
+        w.refreshBattery()
+        w.waitUntilIdle()
+        (link.level, link.charging) = (255, false)
+        w.checkCharging()
+        w.waitUntilIdle()
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(states.value.map(\.battery) == [Battery(percent: 90, isCharging: false), Battery(percent: 90, isCharging: true), Battery(percent: 40, isCharging: true)])
     }
 
     @Test func keepsTheLastLevelWhileAsleep() async {

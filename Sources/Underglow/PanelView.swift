@@ -89,7 +89,7 @@ private struct DeviceRow: View {
 
     private var note: String? {
         switch state.connection {
-        case .ready: return nil
+        case .ready: return state.battery?.isCharging == true ? "Charging" : nil
         case .asleep: return state.battery == nil ? "Not answering" : "Asleep"
         case .missing: return "Not connected"
         case .needsPermission: return "Needs Input Monitoring"
