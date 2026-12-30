@@ -18,8 +18,8 @@ struct PanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(spacing: 10) {
-                DeviceRow(name: "Keyboard", symbol: "keyboard", state: model.keyboard)
-                DeviceRow(name: "Mouse", symbol: "computermouse", state: model.mouse, allow: model.allowMouse)
+                DeviceRow(name: "Keyboard", symbol: "keyboard", state: model.keyboard, isSettling: model.isSettling)
+                DeviceRow(name: "Mouse", symbol: "computermouse", state: model.mouse, isSettling: model.isSettling, allow: model.allowMouse)
             }
             if model.macRazerRunning {
                 Notice(text: "MacRazer is open too. Quit it so the two don't get in each other's way.",
@@ -62,6 +62,7 @@ private struct DeviceRow: View {
     let name: String
     let symbol: String
     let state: DeviceState
+    let isSettling: Bool
     var allow: (() -> Void)?
 
     var body: some View {
@@ -90,7 +91,7 @@ private struct DeviceRow: View {
     private var note: String? {
         switch state.connection {
         case .ready: return state.battery?.isCharging == true ? "Charging" : nil
-        case .asleep: return state.battery == nil ? "Not answering" : "Asleep"
+        case .asleep: return isSettling ? "Connecting…" : state.battery == nil ? "Not answering" : "Asleep"
         case .missing: return "Not connected"
         case .needsPermission: return "Needs Input Monitoring"
         }

@@ -41,7 +41,7 @@ public enum Connection: Equatable, Sendable {
 
 public struct DeviceState: Equatable, Sendable {
     public var connection: Connection
-    /// The last known level. Kept while the device sleeps.
+    /// The last known level. Kept while the device sleeps or is unplugged.
     public var battery: Battery?
     public init(connection: Connection = .missing, battery: Battery? = nil) {
         (self.connection, self.battery) = (connection, battery)
@@ -198,7 +198,7 @@ public final class DeviceWorker: @unchecked Sendable {
         }
         switch open() {
         case .missing:
-            state = DeviceState(connection: .missing)
+            state.connection = .missing // the level is kept, for when it's plugged back in
         case .needsPermission:
             state.connection = .needsPermission
         case .links(let links):

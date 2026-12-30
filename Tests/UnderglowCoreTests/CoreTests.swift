@@ -145,6 +145,30 @@ func worker(_ link: FakeLink, ids: [UInt8] = [0x80]) -> DeviceWorker {
         #expect(link.writes.last?[1] == 0x1F)
     }
 
+    @Test func comesBackAfterTheHubIsReplugged() async {
+        let link = FakeLink()
+        let plugged = Box(true)
+        let w = DeviceWorker(label: "test", transactionIDs: [0x80]) { plugged.value ? .links([link]) : .missing }
+        let states = Box<[DeviceState]>([])
+        w.onState = { states.value.append($0) }
+        w.reconnect()
+        w.waitUntilIdle()
+        plugged.value = false
+        w.reconnect()
+        w.waitUntilIdle()
+        (plugged.value, link.silent) = (true, true) // the dongle is back before the mouse is
+        w.reconnect()
+        w.refreshBattery()
+        w.waitUntilIdle()
+        link.silent = false
+        w.refreshBattery()
+        w.waitUntilIdle()
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(states.value.map(\.connection) == [.ready, .missing, .asleep, .ready])
+        #expect(states.value.allSatisfy { $0.battery?.percent == 90 }) // never forgets the level
+        #expect(Status.Device(states.value[1]).battery == nil)
+    }
+
     @Test func noticesTheCableWithOneQuestion() async {
         let link = FakeLink()
         link.charging = false

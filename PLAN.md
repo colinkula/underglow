@@ -116,6 +116,7 @@ Each one ends with something usable, tested on the real devices.
 - [x] **6e. Light speed:** at the middle of the slider the keyboard runs its own Breathe and Spectrum. Anywhere else Underglow draws them, up to 40 steps a second and never faster than one pulse a second. It draws pictures, because the keyboard accepts a fast stream of solid effects but doesn't show them. Still to measure: keyboard battery (each reading is logged with whether it was drawing). The ring has its own speed in Settings; Claude's pulses stay fixed.
 - [x] **6f. Charging:** a bolt in the menu bar and "Charging" in the panel. While someone is at the Mac, Underglow asks about the cable every 5 s (keyboard) or 15 s (mouse). The keyboard sometimes claims a false "100%, not charging", so rises faster than about 2% a minute aren't believed.
 - [x] **6g. Log:** what happened, in `~/Library/Logs/Underglow` for 14 days, with `underglow log` to look up a moment and a button in Settings to mark one. See docs/API.md.
+- [x] **6h. Replugging:** a dongle is there before its mouse has linked up, so Underglow asks every second for up to 30 s after a plug or wake, and shows "Connecting…" with the last level. After that it asks every 5 s, only while the pointer moves.
 - [x] **6f. Smooth changes:** steady colors blend; moving effects dip to dark and come back; modes take a second. Only rows that changed are sent, which cut a drawn step from 59 to 12 ms (40 a second).
 - **6c. On hold:** key remapping (Colin decided against it for now), Rapid Trigger, Snap Tap, the dial, saved profiles.
 

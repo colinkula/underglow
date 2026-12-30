@@ -13,6 +13,7 @@ public struct Status: Codable, Equatable, Sendable {
             case .asleep: connection = "asleep"
             case .ready: connection = "connected"
             }
+            guard state.connection != .missing else { return }
             battery = state.battery?.percent
             charging = state.battery?.isCharging
         }

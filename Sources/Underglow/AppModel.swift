@@ -103,6 +103,9 @@ final class AppModel: ObservableObject {
     private var chargingChecks = 0
     private var appsWatch: NSKeyValueObservation?
     private var pendingScan: DispatchWorkItem?
+    private var plugTimer: Timer?
+    /// Something was just plugged in, or the Mac just woke: a device that isn't answering is probably still connecting.
+    @Published private(set) var isSettling = false
     private var pendingSave: DispatchWorkItem?
     private var lastBatteryRead = Date.distantPast
     private var wasAway = false
@@ -842,14 +845,43 @@ final class AppModel: ObservableObject {
         chargingChecks += 1
         keyboardWorker.checkCharging()
         if chargingChecks % 3 == 0 { mouseWorker.checkCharging() }
+        // The pointer is moving, so a mouse that was asleep may be the one moving it.
+        let moved = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .mouseMoved)
+        if mouse.connection == .asleep, plugTimer == nil, moved < 5 { mouseWorker.refreshBattery() }
     }
 
     /// Plugging in one device sends several events, so wait for them to settle.
     private func scanSoon() {
         pendingScan?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.scan() }
+        let work = DispatchWorkItem { [weak self] in
+            self?.scan()
+            self?.followPlug()
+        }
         pendingScan = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+    }
+
+    /// A dongle is there before its mouse has linked up with it, so keep asking for a while. The
+    /// keyboard has its own quick watch.
+    private func followPlug() {
+        plugTimer?.invalidate()
+        let start = Date()
+        if !isSettling { isSettling = true }
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let waiting = self.mouse.connection == .asleep || self.keyboard.connection == .asleep
+                guard waiting, Date().timeIntervalSince(start) < 30, !self.displayAsleep else {
+                    self.plugTimer?.invalidate()
+                    self.plugTimer = nil
+                    self.isSettling = false
+                    return
+                }
+                if self.mouse.connection == .asleep { self.mouseWorker.refreshBattery() }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        plugTimer = timer
     }
 
     func scan() {
